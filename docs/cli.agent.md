@@ -82,3 +82,9 @@ The [owner’s CLI outline](cli.md) defines the command shape. Ask whether the p
 On a laptop, the first interactive `idli sync` for an account opens Google consent and prints the URL to stderr. After approval the same invocation continues. A background first sync exits with status 2 and asks for interactive setup. [Team installation](../deployment/team/README.md)
 
 For WhatsApp group pilots, the shell kind classifier sends the question directly to hosted Clef. Use `IDLI_CHIPS=0` and `--judge nine_compressed --mapper nine_compressed` for private local turns. The struggled chip still works. A measured remote-mapper prompt retained chat aliases, a URL and quoted history after masking. [Payload audit and guarded trials](../benchmarks/runs/2026-11-22-whatsapp-search/README.md#shell-chips-and-remote-privacy)
+
+## Version (for clients)
+
+`idli version [-o json]` prints `{"core", "contract", "commit"}`. It needs no store, network or account. Clients
+such as the desktop app pin a core commit and refuse a contract that doesn't match. The rules are in
+[clients.md](clients.md).

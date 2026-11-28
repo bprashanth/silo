@@ -13,6 +13,7 @@
     idli view NAME --sql "SELECT ..."               save a query as a resource you can list
     idli draft mail --reply-to THREAD --ask "..."   a draft, previewed only (nothing is saved or sent)
     idli ask "question"                             ask in your own words; it picks the commands and answers
+    idli version [-o json]                          this core's version and client contract (for shells like the desktop)
     -v, -vv, -vvv                                   show steps, then prompts and items, then every model call
 
 --search: every word must appear; "words in quotes" are an exact phrase; most mentions first.
@@ -34,6 +35,22 @@ from pathlib import Path
 from lib import recstore as rs
 
 ACCOUNTS = {'me': os.environ.get('IDLI_GOOGLE_ACCOUNT') or '87profligate@gmail.com', 'lead': '88profligate@gmail.com'}
+
+
+CONTRACT = 1  # bump when a client-visible verb, flag or JSON shape changes incompatibly (docs/clients.md)
+
+
+def version_info():
+    """The core's version (core/VERSION), the client contract and, in a git checkout, the commit."""
+    import subprocess
+    core = Path(__file__).resolve().parents[1]
+    v = (core / 'VERSION').read_text().strip() if (core / 'VERSION').exists() else 'unknown'
+    try:
+        commit = subprocess.run(['git', '-C', str(core), 'rev-parse', 'HEAD'], capture_output=True, text=True,
+                                timeout=5).stdout.strip() or None
+    except (OSError, subprocess.SubprocessError):
+        commit = None
+    return {'core': v, 'contract': CONTRACT, 'commit': commit}
 
 
 def sandbox():
@@ -319,6 +336,8 @@ def parser():
     g.add_argument('--text', action='store_true', help="a file's text")
     g.add_argument('--outline', action='store_true', help="a file's pages, or a sheet's columns with examples")
     g.add_argument('--chars', type=int, default=3000)
+    v = sub.add_parser('version', help="this core's version and client contract")
+    v.add_argument('-o', dest='out', default='table', choices=['table', 'json'])
     for verb in ('help', 'explain'):  # explain: the old name, still accepted; people say "explain X" for topics
         e = sub.add_parser(verb, **({'help': 'fields and examples (the manual page)'} if verb == 'help' else {}))
         e.add_argument('resource', nargs='?')
@@ -2132,6 +2151,11 @@ def main(argv=None):
     import logging
     logging.getLogger('pypdf').setLevel(logging.WARNING if VERBOSE >= 3 else logging.ERROR)
     rs.TRACE = say
+    if argv[:1] == ['version']:  # no store, no network: clients call it to check the contract
+        info, a = version_info(), parser().parse_args(argv)
+        print(json.dumps(info) if a.out == 'json' else
+              f"idli core {info['core']} (contract {info['contract']}" + (f", commit {info['commit'][:12]})" if info['commit'] else ')'))
+        return 0
     if argv[:1] == ['sync'] and parser().parse_args(argv).what != 'whatsapp':
         from lib import google_api
         acct = account(parser().parse_args(argv).role)
