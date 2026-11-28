@@ -58,3 +58,12 @@ the account selector. A tester's Google account and data must be provisioned
 separately before enabling access. Other senders and groups are ignored.
 
 See [the alpha rollout](../../deployment/alpha/signal.md) for onboarding, separate Google accounts and the mobile test cases.
+
+## Pairing a computer (multi-tester mode)
+
+With `IDLI_ONBOARD_STATE` set, an active tester can also send:
+- `pair <code>`, with the 6-digit code shown by the desktop app;
+- `unpair`, which removes every paired computer.
+
+`status` lists how many computers are paired. Single-peer mode, `IDLI_SIGNAL_PEER_ACI`, has no pairing. See
+[bridges/api](../api/README.md).

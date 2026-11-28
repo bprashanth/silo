@@ -83,6 +83,17 @@ This is the simplest option that works. There's no package to publish and no ser
 
 The core's owner pushes the silo commit first, so other machines can fetch it.
 
+## Or: call core on the server (paired through Signal)
+
+This option was added on 2026-11-28. A client can also use core where it already runs.
+1. The person pairs the computer through their Signal DM: the app shows a code, and they send `pair <code>`.
+2. The client sends `idli` arguments to `POST /v1/idli` with its device token.
+3. Each call runs in that person's own container, which mounts only their sandbox.
+4. `GET /v1/version` gives the same `{"core", "contract", "commit"}` to check.
+
+[bridges/api](../bridges/api/README.md) has the details. Nothing is installed on the person's computer, so Windows
+works too. The pinned checkout above stays the way to develop and test a client.
+
 ## What core does not do
 
 **Core keeps no sandbox walls, Builder, consent cards or Claude Code launchers.** Those live in the client.
@@ -104,4 +115,4 @@ Whether even the remote mapper's masking should move out of the core is an open 
 |---|---|---|
 | The terminal (TUI) | `core/idli`, `bin/idli` after `./setup.sh` | It is the core. |
 | Signal | `bridges/signal`, `bridges/onboard` | In this repo; it runs `core/idli ask --output humanize`. |
-| The desktop app (Paseo) | `io/desktop/` | `desktop/core.lock` and `desktop/desktop/core.py` (see `io/desktop/README.md`). |
+| The desktop app (Paseo) | `io/desktop/` | Paired: `desktop/core.py pair <url>`, then the API. Otherwise the pinned checkout (`desktop/core.lock`, `desktop/core.py fetch`). See `io/desktop/README.md`. |

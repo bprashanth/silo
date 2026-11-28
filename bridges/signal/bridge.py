@@ -159,6 +159,19 @@ def handle_multi_turn(store, sender_aci, body, public_base, attachment=False, in
         store.disconnect_tester(tester["tester_id"], delete_data=True)
         return "Disconnected. Your accounts have been unlinked and your sandbox data was deleted."
 
+    m_pair = re.fullmatch(r"/?pair\s+([0-9 -]+)", text, re.I)
+    if m_pair:  # a computer (the desktop app) showed this code; bind it to this sender's workspace
+        paired, err = store.pair_device_from_signal(sender_aci, m_pair.group(1))
+        if err:
+            return err
+        label = paired.get("device_label") or "your computer"
+        return (f"Paired {label} with your workspace. It can now ask Idli about the same sources as here, "
+                "read-only.\n\nSend `unpair` to remove every paired computer.")
+
+    if low in ("unpair", "/unpair"):
+        n = store.revoke_devices(tester["tester_id"])
+        return f"Removed {n} paired computer(s)." if n else "No computers are paired with your workspace."
+
     if low in ("setup", "/setup", "reconnect", "/reconnect"):
         tok, _ = store.create_setup_session(sender_aci)
         return f"Here is a fresh setup link to adjust your shared folders or groups:\n{base}/setup/{tok}"
@@ -176,7 +189,10 @@ def handle_multi_turn(store, sender_aci, body, public_base, attachment=False, in
         )
 
     if low in ("status", "/status"):
-        return "Workspace active (read-only):\n" + _coverage_summary(tester) + "\n\nSend `setup` to change scope or `disconnect` to erase."
+        n_dev = len(store.list_devices(tester["tester_id"]))
+        return ("Workspace active (read-only):\n" + _coverage_summary(tester)
+                + (f"\n• {n_dev} paired computer(s)" if n_dev else "")
+                + "\n\nSend `setup` to change scope or `disconnect` to erase.")
 
     if attachment:
         return "I can look up files already in your Drive and messages in your synced chats. I can’t upload or share this attachment."
