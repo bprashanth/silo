@@ -58,6 +58,9 @@ core/.venv/bin/python -m bridges.api.server --state ~/.local/share/silo-onboard 
 ```
 
 - **`--state`** must be the same folder as the multi-tester bridge's `IDLI_ONBOARD_STATE`.
+- **On the DGX** it runs as the user unit `silo-api.service`, and `silo.idli.cc` reaches it through io's router
+  (port 8185). Testers whose data was synced by hand are added with
+  `python3 -m bridges.onboard.admin activate` ([handoff](../../handoff/signal-desktop.md#live-on-the-dgx)).
 - **Endpoints:**
   - `GET /v1/health`
   - `GET /v1/version` (the image's `idli version`)

@@ -189,9 +189,10 @@ def handle_multi_turn(store, sender_aci, body, public_base, attachment=False, in
         )
 
     if low in ("status", "/status"):
-        n_dev = len(store.list_devices(tester["tester_id"]))
+        devs = store.list_devices(tester["tester_id"])
+        names = ", ".join(d["label"] or "unnamed" for d in devs)
         return ("Workspace active (read-only):\n" + _coverage_summary(tester)
-                + (f"\n• {n_dev} paired computer(s)" if n_dev else "")
+                + (f"\n• {len(devs)} paired computer(s): {names}" if devs else "")
                 + "\n\nSend `setup` to change scope or `disconnect` to erase.")
 
     if attachment:

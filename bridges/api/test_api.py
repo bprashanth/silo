@@ -121,6 +121,34 @@ class Api(unittest.TestCase):
         self.assertTrue(check_args(['list', 1]))
         self.assertEqual(self.call('/v1/version')[1]['contract'], 1)
 
+    def test_two_computers_pair_to_one_workspace(self):
+        """A laptop and the DGX both paired: both work, `status` names them, `unpair` removes both."""
+        a = active_tester(self.store, 'aci-a', 'a@example.org')
+        one, two = self.pair('aci-a', 'test laptop')['token'], self.pair('aci-a', 'test laptop')['token']
+        for tok in (one, two):
+            st, out = self.call('/v1/idli', {'args': ['help']}, tok)
+            self.assertEqual(st, 200)
+            self.assertIn(f"sandbox={Path(a['sandbox_dir']).resolve()}", out['stdout'])
+        self.assertIn('2 paired computer(s): test laptop, test laptop',
+                      handle_multi_turn(self.store, 'aci-a', 'status', BASE))
+        self.assertEqual(handle_multi_turn(self.store, 'aci-a', 'unpair', BASE), 'Removed 2 paired computer(s).')
+        self.assertEqual(self.call('/v1/idli', {'args': ['help']}, one)[0], 401)
+
+    def test_admin_activate_then_pair(self):
+        """The owner path: activated by bridges.onboard.admin (no web setup), then pairs over Signal like anyone."""
+        from bridges.onboard.admin import activate
+        src = self.tmp / 'synced'
+        src.mkdir()
+        (src / 'store.duckdb').write_bytes(b'db')
+        aci = '00000000-0000-4000-8000-000000000001'
+        t = activate(self.store, aci, 'o@example.org', 'owner', str(src))
+        self.assertEqual(t['status'], 'active')
+        self.assertEqual((Path(t['sandbox_dir']) / 'store.duckdb').read_bytes(), b'db')
+        with self.assertRaises(SystemExit):  # never overwrites a tester's store
+            activate(self.store, aci, 'o@example.org', 'owner', str(src))
+        _, out = self.call('/v1/idli', {'args': ['help']}, self.pair(aci)['token'])
+        self.assertIn('account=o@example.org', out['stdout'])
+
     def test_existing_signal_commands_unchanged(self):
         """Pairing is additive: hi, confirm, status and questions route as before."""
         r = handle_multi_turn(self.store, 'aci-x', 'hi', BASE)
