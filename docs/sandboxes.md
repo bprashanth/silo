@@ -132,7 +132,10 @@ The `idli` CLI on someone's own computer (`core/idli`, or io's desktop app in lo
 OAuth client. `idli sync whatsapp` works the same way as the server, on demand: the first time it starts the
 WhatsApp container in linking mode and prints the page with the QR code (`--phone <number>` for an 8-digit code
 instead), and afterwards it fetches with `--once`. Keys stay in `~/idli-insights/whatsapp` (`IDLI_WHATSAPP_STATE`),
-outside the sandbox ([core/lib/whatsapp_local.py](../core/lib/whatsapp_local.py)). Locally it keeps one-to-one
+outside the sandbox ([core/lib/whatsapp_local.py](../core/lib/whatsapp_local.py)). A team checkout's `./setup.sh` uses the
+same code (`bridges/whatsapp/start.sh`, keys in `<repo>/.silo/wa`): `--whatsapp` links, a plain re-run fetches what's new
+if linked and lists the groups. Setup never syncs into idli itself; the old always-on `silo-wa-local` reader is
+stopped on the next run and its link reused. Locally it keeps one-to-one
 chats too; that computer is the person's own. Silo's server never reads, copies or syncs a local sandbox, and a server workspace never syncs from
 one. A computer is either paired (and uses its server workspace) or local; `core.py unpair` switches back.
 

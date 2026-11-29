@@ -2159,10 +2159,10 @@ def main(argv=None):
         return 0
     if argv[:1] == ['sync'] and parser().parse_args(argv).what == 'whatsapp':
         a = parser().parse_args(argv)
-        if not a.from_snapshot and not os.environ.get('IDLI_WHATSAPP_SNAPSHOT'):
+        from lib import whatsapp_local
+        if not a.from_snapshot and whatsapp_local.wanted():
             # On your own computer: link once (prints the page), then fetch what's new (lib/whatsapp_local.py)
             import subprocess
-            from lib import whatsapp_local
             try:
                 snap = whatsapp_local.ensure_snapshot(a.phone)
             except (ValueError, OSError, subprocess.SubprocessError) as e:

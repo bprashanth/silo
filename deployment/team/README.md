@@ -44,12 +44,19 @@ idli sync drive --in "Strategy Classics" --in "Leads & Partnerships" -v
 
 **Optional — WhatsApp on your laptop (read-only, last 14 days, requires Docker):**
 
-If Docker is running, `./setup.sh` automatically starts the read-only `bprashanth/silo-wa-sync:latest` container in `.silo/wa/` and prints the browser QR / 8-digit code URL. Re-run `./setup.sh` anytime after a reboot to bring it back up (pass `--no-whatsapp` to skip, or `--whatsapp` to fail fast if Docker is missing):
+Nothing stays running. The read-only reader container starts only to link or to fetch, and the linked-device keys
+stay in `.silo/wa/`. `./setup.sh` doesn't sync anything into idli (nor Gmail or Drive): `idli sync` does that, for
+what you name.
 
 ```bash
-# After pairing in the browser URL printed by ./setup.sh:
-idli sync whatsapp --in "Jam Buns" --in "Acumen" -v
+./setup.sh --whatsapp        # first time: prints a page with a QR code (or add --phone <number> to start.sh for a code)
+./setup.sh                   # later: fetches what's new and lists your groups (skipped if not linked)
+idli sync whatsapp --in "Jam Buns" --in "Acumen" -v   # fetches what's new, then adds only these groups
 ```
+
+`idli sync whatsapp` also links the first time on its own. Sync at least weekly: WhatsApp keeps messages for an
+offline device only for a while. An older checkout's always-on reader (`silo-wa-local`) is stopped on the next run
+and its link reused. The image (`silo-wa-sync:<bridges/whatsapp/VERSION>`) is built locally the first time.
 
 ## 3. Understand the deterministic CLI basics (no LLM)
 
@@ -104,5 +111,5 @@ chmod 600 ~/idli-shares/silo/silo-team-config.tar.gz
 
 ```bash
 git archive --format=tar.gz -o "silo-cli-$(git rev-parse --short HEAD).tar.gz" HEAD \
-  setup.sh core/idli core/lib core/requirements.txt deployment/team bridges/whatsapp/start.sh LICENSE
+  setup.sh core/idli core/lib core/requirements.txt deployment/team bridges/whatsapp LICENSE
 ```
