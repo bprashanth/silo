@@ -156,7 +156,7 @@ def make_handler(cfg):
                 return self._json({'error': 'bad JSON'}, HTTPStatus.BAD_REQUEST)
             if self.path == '/v1/pair/start':
                 p = cfg.store.start_device_pairing(str(body.get('label') or ''))
-                return self._json({**p, 'say': f"Send `pair {p['code']}` to Idli on Signal."})
+                return self._json({**p, 'say': f"Send /pair {p['code']} to Idli on Signal."})
             if self.path == '/v1/pair/claim':
                 state, got = cfg.store.claim_device_pairing(str(body.get('pair_id') or ''), str(body.get('poll') or ''))
                 if state == 'pending':

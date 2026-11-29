@@ -69,13 +69,13 @@ write the same status file:
 | Started from | How | Who |
 |---|---|---|
 | The setup page | "Sync selected items" (step 3) | the person, after Google sign-in or a scope change |
-| Signal | send `sync`; `status` shows how the last one went | the person |
+| Signal | send `/sync`; `/status` shows how the last one went | the person |
 | A paired client | `POST /v1/sync` (202, starts it), `GET /v1/sync` (the status) | e.g. `desktop/idli sync` in io |
 
-**How a person comes to sync.** Signal has no menus or buttons for bots, so people aren't expected to know
-`sync`. When an answer on Signal uses Google data over a day old (or never synced, or after a failed sync), the
-answer ends with "Reply *sync* to update it", at most once every 12 hours (`<sbx>/.sync-hint`). Scheduled syncs
-are next ([todos/signal-gateway.md](../todos/signal-gateway.md)).
+**How a person comes to sync.** Signal has no menus or buttons for bots, so commands start with `/` and `/help`
+lists them. People needn't remember `/sync` either: when an answer on Signal uses Google data over a day old (or
+never synced, or after a failed sync), it ends with "Reply /sync to update it", at most once every 12 hours
+(`<sbx>/.sync-hint`). Scheduled syncs are next ([todos/signal-gateway.md](../todos/signal-gateway.md)).
 
 A client can't choose the scope: raw `idli sync …` through `POST /v1/idli` is refused. What to sync is the
 person's choice on the setup page, and a client only says "sync now".

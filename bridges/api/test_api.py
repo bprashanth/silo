@@ -219,7 +219,7 @@ class Api(unittest.TestCase):
         ask = lambda q, **k: 'An answer.'  # noqa: E731
         with mock.patch.dict(os.environ, {'IDLI_GOOGLE_CLIENT_FILE': str(self.client)}):
             r = handle_multi_turn(self.store, 'aci-g', 'what is new?', BASE, ask_fn=ask)
-            self.assertIn("hasn't been synced yet. Reply *sync*", r)
+            self.assertIn("hasn't been synced yet. Reply /sync", r)
             self.assertEqual(handle_multi_turn(self.store, 'aci-g', 'and?', BASE, ask_fn=ask), 'An answer.')  # once
             (sbx / '.sync-hint').unlink()
             old = dt.datetime.now(dt.timezone.utc) - dt.timedelta(days=3)
@@ -233,6 +233,22 @@ class Api(unittest.TestCase):
         (sbx / '.sync-status.json').unlink()
         with mock.patch.dict(os.environ, {'IDLI_GOOGLE_CLIENT_FILE': ''}):
             self.assertEqual(handle_multi_turn(self.store, 'aci-g', 'q', BASE, ask_fn=ask), 'An answer.')
+
+    def test_slash_commands_and_help_never_reach_ask(self):
+        asked = []
+        ask = lambda q, **k: asked.append(q) or 'An answer.'  # noqa: E731
+        self.assertIn('/sync', handle_multi_turn(self.store, 'aci-new', '/help', BASE))  # works before setup too
+        self.assertIsNone(self.store.get_tester_by_aci('aci-new'))  # and doesn't start one
+        active_tester(self.store, 'aci-a', 'a@example.org')
+        for msg in ('/help', 'help', '/HELP', '?'):
+            self.assertIn('/disconnect', handle_multi_turn(self.store, 'aci-a', msg, BASE, ask_fn=ask))
+        self.assertEqual(handle_multi_turn(self.store, 'aci-a', '/bogus thing', BASE, ask_fn=ask),
+                         "I don't know /bogus. Send /help for the list.")
+        self.assertIn('Workspace active', handle_multi_turn(self.store, 'aci-a', '/status', BASE, ask_fn=ask))
+        self.assertIn('Workspace active', handle_multi_turn(self.store, 'aci-a', 'status', BASE, ask_fn=ask))
+        self.assertEqual(asked, [])
+        handle_multi_turn(self.store, 'aci-a', 'status of my order?', BASE, ask_fn=ask)  # not a command
+        self.assertEqual(asked, ['status of my order?'])
 
     def test_token_kept_in_cores_format_and_refresh_token_survives(self):
         t = active_tester(self.store, 'aci-a', 'a@example.org')

@@ -339,7 +339,7 @@ class OnboardStore:
         """Activate a tester ONLY when the matching confirmation code arrives from the same Signal ACI."""
         clean = re.sub(r'[^0-9]', '', code or '')
         if len(clean) != 6:
-            return None, 'Confirmation code must be 6 digits (e.g. `confirm 482910`).'
+            return None, 'Confirmation code must be 6 digits (for example /confirm 482910).'
         now = _utc_now()
         with self._connect() as con:
             row = con.execute(
@@ -408,7 +408,7 @@ class OnboardStore:
         """`pair <code>` from a Signal DM: bind that waiting computer to this sender's (active) workspace."""
         tester = self.get_tester_by_aci(signal_aci)
         if not tester or tester['status'] != 'active':
-            return None, 'Finish setting up your workspace first (send `setup`), then pair your computer.'
+            return None, 'Finish setting up your workspace first (send /setup), then pair your computer.'
         clean = re.sub(r'[^0-9]', '', code or '')
         now = _utc_now()
         since = _iso(now - dt.timedelta(minutes=self.PAIR_TTL_MINUTES))

@@ -586,7 +586,7 @@ def _render_setup_html(token, cfg):
 
     <div class="code-box">
       <div style="font-size:0.82rem;opacity:0.8">Send this message in Signal</div>
-      <div id="confirm-code-val" class="code-val">confirm ------</div>
+      <div id="confirm-code-val" class="code-val">/confirm ------</div>
       <button type="button" class="btn btn-outline btn-sm" onclick="copyCode()" style="background:#26302d;color:#fff;border-color:#3b4945">Copy command</button>
     </div>
 
@@ -698,7 +698,7 @@ function renderState() {{
   }}
 
   if (STATE.confirm_code) {{
-    document.getElementById('confirm-code-val').textContent = 'confirm ' + STATE.confirm_code;
+    document.getElementById('confirm-code-val').textContent = '/confirm ' + STATE.confirm_code;
     renderCoverage(t);
   }}
   if (t.status === 'active') {{

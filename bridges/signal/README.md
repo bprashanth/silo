@@ -62,9 +62,11 @@ See [the alpha rollout](../../deployment/alpha/signal.md) for onboarding, separa
 ## Pairing a computer (multi-tester mode)
 
 With `IDLI_ONBOARD_STATE` set, an active tester can also send:
-- `pair <code>`, with the 6-digit code shown by the desktop app;
-- `unpair`, which removes every paired computer;
-- `sync`, which syncs the scope picked on the setup page, in the person's container (the same as the setup page and
+- `/help`, which lists every command (commands start with `/`; the bare words still work, and an unknown `/word`
+  never reaches the model);
+- `/pair <code>`, with the 6-digit code shown by the desktop app;
+- `/unpair`, which removes every paired computer;
+- `/sync`, which syncs the scope picked on the setup page, in the person's container (the same as the setup page and
   a paired computer's `POST /v1/sync`; [docs/sandboxes.md](../../docs/sandboxes.md)).
 
 `status` names the paired computers and says how the last sync went. Single-peer mode, `IDLI_SIGNAL_PEER_ACI`, has no pairing. See

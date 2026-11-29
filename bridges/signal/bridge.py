@@ -122,7 +122,7 @@ def _sync_line(st):
     if state == "failed":
         return f"Last sync failed: {st.get('error', '')}"
     if state == "interrupted":
-        return "The last sync stopped part way. Send `sync` to run it again."
+        return "The last sync stopped part way. Send /sync to run it again."
     return ""
 
 
@@ -137,7 +137,7 @@ def _ago(secs):
 
 def _stale_hint(tester, now=None):
     """One line to put under an answer when the person's Google data is old, or ''. Shown at most every HINT_EVERY,
-    so people learn `sync` when it matters instead of from a command list (docs/sandboxes.md)."""
+    so people learn /sync when it matters instead of from a command list (docs/sandboxes.md)."""
     import datetime as dt
     from bridges.api import sync as gsync
     now = time.time() if now is None else now
@@ -156,11 +156,11 @@ def _stale_hint(tester, now=None):
         age = now - dt.datetime.fromisoformat(st["finished_at"]).timestamp()
         if age < STALE_AFTER:
             return ""
-        line = f"Your Google data was last updated {_ago(age)}. Reply *sync* to update it."
+        line = f"Your Google data was last updated {_ago(age)}. Reply /sync to update it."
     elif st.get("state") == "never":
-        line = "Your Google data hasn't been synced yet. Reply *sync* to fetch it."
+        line = "Your Google data hasn't been synced yet. Reply /sync to fetch it."
     else:  # failed or interrupted
-        line = "Your last sync didn't finish. Reply *sync* to try again."
+        line = "Your last sync didn't finish. Reply /sync to try again."
     try:
         mark.touch()
         os.utime(mark, (now, now))
@@ -175,12 +175,33 @@ def _start_sync(store, tester):
     return gsync.start(ApiConfig(store), tester, run_idli)
 
 
+HELP = (
+    "Commands:\n"
+    "/status  what's connected, the last sync and your paired computers\n"
+    "/sync  update your Google data now\n"
+    "/setup  a link to change what you share\n"
+    "/pair 123456  connect a computer (it shows you the number)\n"
+    "/unpair  remove every paired computer\n"
+    "/disconnect  delete your workspace and its data\n"
+    "/help  this list\n\n"
+    "Anything else is a question for Idli."
+)
+COMMANDS = {"help", "status", "sync", "setup", "reconnect", "pair", "unpair", "disconnect", "confirm", "invite"}
+
+
 def handle_multi_turn(store, sender_aci, body, public_base, attachment=False, invite_only=False, ask_fn=ask,
                       sync_fn=_start_sync):
     """Route one direct Signal message using per-tester onboarding bindings (deployment/alpha/signal.md)."""
     text = (body or "").strip()
     low = text.lower()
     base = public_base.rstrip("/")
+    # Commands start with "/" (Signal has no bot menus, so /help lists them). The bare words still work. A "/word"
+    # that isn't a command is answered here and never sent to `idli ask`.
+    word = low[1:].split(maxsplit=1)[0] if low.startswith("/") and len(low) > 1 else ""
+    if low in ("help", "/help", "?", "/?", "/"):
+        return HELP
+    if word and word not in COMMANDS:
+        return f"I don't know /{word}. Send /help for the list."
 
     m_inv = re.fullmatch(r"(?:/?invite)\s+([A-Za-z0-9_-]+)", text, re.I)
     if m_inv:
@@ -202,10 +223,10 @@ def handle_multi_turn(store, sender_aci, body, public_base, attachment=False, in
         tok, _ = store.create_setup_session(sender_aci)
         return (
             "Hi! I'm Idli — your private, read-only workspace assistant.\n\n"
-            "Open this personal setup link to connect Google and/or WhatsApp, choose only the specific "
-            "folders or groups you want to share, and tell us how you plan to use Idli:\n"
+            "Open this personal setup link to connect Google, choose only what you want to share, "
+            "and tell us how you plan to use Idli:\n"
             f"{base}/setup/{tok}\n\n"
-            "Nothing is synced until you pick your scope and confirm back here."
+            "Nothing is synced until you pick what to share and confirm back here. Send /help for the commands."
         )
 
     m_conf = re.fullmatch(r"(?:/?confirm)\s+([0-9 -]+)", text, re.I)
@@ -216,7 +237,7 @@ def handle_multi_turn(store, sender_aci, body, public_base, attachment=False, in
         return (
             "You're all set — your private Idli workspace is now active.\n\n"
             + _coverage_summary(activated)
-            + "\n\nTry asking a question about your shared folders or chats (or send `status` / `disconnect` anytime)."
+            + "\n\nTry asking a question about your shared folders or chats Send /help for the commands."
         )
 
     if low in ("disconnect", "/disconnect"):
@@ -230,7 +251,7 @@ def handle_multi_turn(store, sender_aci, body, public_base, attachment=False, in
             return err
         label = paired.get("device_label") or "your computer"
         return (f"Paired {label} with your workspace. It can now ask Idli about the same sources as here, "
-                "read-only.\n\nSend `unpair` to remove every paired computer.")
+                "read-only.\n\nSend /unpair to remove every paired computer.")
 
     if low in ("unpair", "/unpair"):
         n = store.revoke_devices(tester["tester_id"])
@@ -244,7 +265,7 @@ def handle_multi_turn(store, sender_aci, body, public_base, attachment=False, in
         if tester["status"] == "awaiting_confirm":
             return (
                 "Your setup is almost complete — reply with the 6-digit confirmation code shown on your setup page "
-                "(e.g. `confirm 482910`), or send `setup` for a fresh link."
+                "(for example /confirm 482910), or send /setup for a fresh link."
             )
         tok, _ = store.create_setup_session(sender_aci)
         return (
@@ -256,7 +277,7 @@ def handle_multi_turn(store, sender_aci, body, public_base, attachment=False, in
         st = sync_fn(store, tester)
         if st["state"] == "refused":
             return st["error"]
-        return ("Syncing your Google data now, with the scope you picked. Send `status` to see how it went."
+        return ("Syncing your Google data now, with the scope you picked. Send /status to see how it went."
                 if st["state"] == "running" else _sync_line(st))
 
     if low in ("status", "/status"):
@@ -267,7 +288,7 @@ def handle_multi_turn(store, sender_aci, body, public_base, attachment=False, in
         return ("Workspace active (read-only):\n" + _coverage_summary(tester)
                 + (f"\n• {last}" if last else "")
                 + (f"\n• {len(devs)} paired computer(s): {names}" if devs else "")
-                + "\n\nSend `setup` to change scope or `disconnect` to erase.")
+                + "\n\nSend /setup to change what you share or /help for the commands.")
 
     if attachment:
         return "I can look up files already in your Drive and messages in your synced chats. I can’t upload or share this attachment."

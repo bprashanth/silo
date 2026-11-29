@@ -43,14 +43,16 @@ Signal: "hi"  ──>  bot replies with a private setup link (60 minutes, bound 
 Browser: open link  ──>  Cloudflare email gate  ──>  setup page
 Setup page: "Connect Google"  ──>  Google sign-in (PKCE, read-only scopes)  ──>  back to the page
 Setup page: pick Gmail, Calendar, all of Drive or some folders  ──>  the sync starts on the server
-Setup page shows `confirm 482910`  ──>  Signal: "confirm 482910"  ──>  workspace active
+Setup page shows `/confirm 482910`  ──>  Signal: "/confirm 482910"  ──>  workspace active
 ```
 
 - **Binding.** The setup link was made for one Signal account, and `confirm <code>` must come back from that same
   account. A forwarded link can't activate someone else's workspace.
 - **Coming back.** A person never "logs in" again. Messaging from the same Signal account reaches the same workspace.
   `setup` gives a fresh link to change what's shared, and `disconnect` deletes everything.
-- **Commands on Signal:** `status`, `setup`, `sync`, `pair <code>`, `unpair`, `disconnect`. Anything else is a question.
+- **Commands on Signal** start with `/`, since Signal has no bot menus: `/help` lists them all, then `/status`,
+  `/sync`, `/setup`, `/pair <code>`, `/unpair`, `/disconnect`. The bare words still work. A `/word` that isn't a
+  command gets "I don't know /word" and never reaches the model; anything else is a question.
 
 ## How a client gets in: pairing
 
@@ -59,8 +61,8 @@ password. It gets a **device token** that the person vouches for from Signal.
 
 ```
 Client:  POST /v1/pair/start {"label": "Asha's laptop"}   ──>  {"pair_id", "code": "482913", "poll", "say"}
-Client shows: "Send `pair 482913` to Idli on Signal."
-Person on Signal: "pair 482913"   ──>  bot checks the workspace is active, binds that waiting computer
+Client shows: "Send /pair 482913 to Idli on Signal."  (the server's `say`)
+Person on Signal: "/pair 482913"   ──>  bot checks the workspace is active, binds that waiting computer
 Client:  POST /v1/pair/claim {"pair_id", "poll"}   ──>  202 pending … 200 {"token": "idd_…", "google_email"}
 Client stores the token (0600) and sends it as  Authorization: Bearer idd_…  from then on.
 ```
