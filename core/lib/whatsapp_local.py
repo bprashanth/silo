@@ -5,9 +5,7 @@ It uses silo's read-only WhatsApp container (bridges/whatsapp, needs Docker) the
   not linked yet   start it in linking mode, print the page with the QR code (or an 8-digit code with --phone),
                    wait until history has arrived
   linked           `--once`: connect, take what WhatsApp queued while it was off, save snapshot.json, exit
-The keys and snapshot.json stay in IDLI_WHATSAPP_STATE (default ~/idli-insights/whatsapp; a team checkout's
-.env sets <repo>/.silo/wa), outside the sandbox. `./setup.sh` and `bridges/whatsapp/start.sh` run `main()` here.
-Older checkouts kept a reader running all the time (container silo-wa-local); it is stopped and its keys reused.
+The keys and snapshot.json stay in IDLI_WHATSAPP_STATE (default ~/idli-insights/whatsapp), outside the sandbox.
 """
 import json
 import os
@@ -21,27 +19,11 @@ from pathlib import Path
 
 WA_DIR = Path(__file__).resolve().parents[2] / 'bridges' / 'whatsapp'
 NAME = 'idli-wa-local'
-OLD_NAME = 'silo-wa-local'  # the always-on reader old start.sh left running
 LINK_WAIT = 15 * 60
 
 
 def state():
-    if os.environ.get('IDLI_WHATSAPP_STATE'):
-        return Path(os.environ['IDLI_WHATSAPP_STATE']).expanduser()
-    old = os.environ.get('IDLI_WHATSAPP_SNAPSHOT')  # an older .env pointing at the reader's own snapshot.json
-    if old and _reader_folder(Path(old).expanduser()):
-        return Path(old).expanduser().parent
-    return Path('~/idli-insights/whatsapp').expanduser()
-
-
-def _reader_folder(snap):
-    return (snap.parent / 'whatsmeow.db').is_file() or not snap.is_file()
-
-
-def wanted():
-    """Whether `idli sync whatsapp` should link/fetch first: not when IDLI_WHATSAPP_SNAPSHOT names a plain file."""
-    old = os.environ.get('IDLI_WHATSAPP_SNAPSHOT')
-    return bool(os.environ.get('IDLI_WHATSAPP_STATE') or not old or _reader_folder(Path(old).expanduser()))
+    return Path(os.environ.get('IDLI_WHATSAPP_STATE') or '~/idli-insights/whatsapp').expanduser()
 
 
 def image():
@@ -135,61 +117,13 @@ def link(d, phone=None, wait=LINK_WAIT):
         raise ValueError('WhatsApp wasn\'t linked. Run `idli sync whatsapp` again to get a fresh page.')
 
 
-def _retire_old():
-    if _docker('ps', '-q', '--filter', f'name=^{OLD_NAME}$').stdout.strip():
-        _docker('rm', '-f', OLD_NAME)
-        _tell(f'Stopped the old always-on WhatsApp reader ({OLD_NAME}). It now runs only while syncing.')
-
-
 def ensure_snapshot(phone=None):
     """Link if needed, else fetch what's new. Returns the snapshot.json path for `sync whatsapp` to read."""
     d = state()
     d.mkdir(parents=True, exist_ok=True, mode=0o700)
     ensure_image()
-    _retire_old()
     if _running():
         raise ValueError('WhatsApp is already linking or syncing on this computer (container idli-wa-local).')
     if not ((d / 'whatsmeow.db').is_file() and (d / 'snapshot.json').is_file() and fetch(d)):
         link(d, phone)
     return d / 'snapshot.json'
-
-
-def groups(snap):
-    try:
-        data = json.loads(Path(snap).read_text())
-    except (OSError, ValueError):
-        return []
-    out = [((g.get('name') or '').strip(), int(g.get('fetched') or len(g.get('rows') or g.get('messages') or [])))
-           for g in data.get('groups') or []]
-    return sorted([g for g in out if g[0] and g[1]], key=lambda g: (-g[1], g[0].lower()))
-
-
-def main(argv=None):
-    """`./setup.sh` and `bridges/whatsapp/start.sh`: link (or fetch what's new), then list the groups to pick."""
-    import argparse
-    ap = argparse.ArgumentParser(prog='start.sh', description='Link WhatsApp (read only) or fetch what is new.')
-    ap.add_argument('--phone', help='link with an 8-digit code for this number (country code first)')
-    ap.add_argument('--if-linked', action='store_true', help='do nothing unless WhatsApp is already linked here')
-    a = ap.parse_args(argv)
-    d = state()
-    if a.if_linked and not ((d / 'whatsmeow.db').is_file() and (d / 'snapshot.json').is_file()):
-        _tell('WhatsApp is not linked on this computer. To link it: ./bridges/whatsapp/start.sh')
-        return 0
-    try:
-        snap = ensure_snapshot(a.phone)
-    except (ValueError, OSError, subprocess.SubprocessError) as e:
-        _tell(str(e))
-        return 1
-    except KeyboardInterrupt:
-        return 130
-    gs = groups(snap)
-    _tell(f'\nWhatsApp is linked and up to date ({len(gs)} groups with messages in the last 14 days):')
-    for name, n in gs:
-        _tell(f'    {name}  ({n} messages)')
-    _tell('\nTo add groups to idli (only the ones you name):\n'
-          '    idli sync whatsapp --in "<Group Name>" --in "<Another>" -v')
-    return 0
-
-
-if __name__ == '__main__':
-    sys.exit(main())

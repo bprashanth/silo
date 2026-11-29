@@ -1,11 +1,10 @@
 #!/usr/bin/env bash
-# Idempotent, repo-local Silo CLI setup for team laptops, plus optional read-only WhatsApp.
-# Setup doesn't sync anything into idli: `idli sync ...` does, with the folders and groups you name.
+# Idempotent, repo-local Silo CLI + optional local WhatsApp bridge setup for team laptops.
 # Examples:
 #   ./setup.sh --config ~/Downloads/silo-team-config.tar.gz --account you@example.org
-#   ./setup.sh                    # re-run anytime; if WhatsApp is linked, fetches what's new and lists your groups
-#   ./setup.sh --whatsapp         # also link WhatsApp now if it isn't (prints a page to scan and waits)
-#   ./setup.sh --no-whatsapp      # skip WhatsApp
+#   ./setup.sh                    # re-run anytime to verify env & start WhatsApp bridge if stopped
+#   ./setup.sh --no-whatsapp      # skip starting the local Docker WhatsApp bridge
+#   ./setup.sh --whatsapp         # require Docker & fail if WhatsApp bridge cannot start
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
@@ -35,11 +34,12 @@ done
 
 if [ "$WA_MODE" = "require" ]; then
   "$ROOT/bridges/whatsapp/start.sh"
-elif command -v docker >/dev/null 2>&1 && docker info >/dev/null 2>&1; then
-  echo ""
-  "$ROOT/bridges/whatsapp/start.sh" --if-linked || echo "(WhatsApp skipped; setup itself is done.)"
 else
-  echo ""
-  echo "Note: Docker is not installed or running, so WhatsApp is skipped."
-  echo "      Gmail, Calendar, and Drive work without Docker. To add WhatsApp later: ./setup.sh --whatsapp"
+  if command -v docker >/dev/null 2>&1 && docker info >/dev/null 2>&1; then
+    "$ROOT/bridges/whatsapp/start.sh"
+  else
+    echo ""
+    echo "Note: Docker is not installed or running — skipped local WhatsApp bridge."
+    echo "      Gmail, Calendar, and Drive work without Docker. Install/start Docker and re-run ./setup.sh to enable WhatsApp."
+  fi
 fi

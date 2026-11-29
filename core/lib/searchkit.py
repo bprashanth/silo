@@ -354,8 +354,8 @@ def sync_whatsapp(con, snapshot_path=None, days=None, only_chats=None, embed_fn=
     if not path or not path.is_file():
         checked = f' (checked {path})' if path else ''
         raise ValueError(
-            f'No WhatsApp snapshot found{checked}. Run `idli sync whatsapp` without --from-snapshot to link '
-            'WhatsApp, or pass `--from-snapshot PATH`.'
+            f'No WhatsApp snapshot found{checked}. Run `./bridges/whatsapp/start.sh` first to pair WhatsApp '
+            'and capture snapshot.json, or pass `--from-snapshot PATH`.'
         )
     t0 = time.time()
     snap = json.loads(path.read_text())
