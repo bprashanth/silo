@@ -44,6 +44,9 @@ Python packages, nothing else. Each call runs with:
 - the service's own uid, so files in the folder stay owned by it;
 - host networking, so the 9B, embeddings and reranker on loopback work, and Google is reachable for a sync.
 
+**Starting one per call is cheap:** about 0.17 s on the DGX (0.25 s including core's start), against seconds
+for the model's answer. So there is no warm container to keep or collect.
+
 **Why a container at all:** `idli query` runs SQL that a model may write, and DuckDB can read any file the process
 can. Without the wall one person's question could read another person's folder. `bridges/api/test_api.ContainerWall`
 plants a canary to prove the wall holds, and that the same query without a container does read it.
@@ -68,6 +71,11 @@ write the same status file:
 | The setup page | "Sync selected items" (step 3) | the person, after Google sign-in or a scope change |
 | Signal | send `sync`; `status` shows how the last one went | the person |
 | A paired client | `POST /v1/sync` (202, starts it), `GET /v1/sync` (the status) | e.g. `desktop/idli sync` in io |
+
+**How a person comes to sync.** Signal has no menus or buttons for bots, so people aren't expected to know
+`sync`. When an answer on Signal uses Google data over a day old (or never synced, or after a failed sync), the
+answer ends with "Reply *sync* to update it", at most once every 12 hours (`<sbx>/.sync-hint`). Scheduled syncs
+are next ([todos/signal-gateway.md](../todos/signal-gateway.md)).
 
 A client can't choose the scope: raw `idli sync …` through `POST /v1/idli` is refused. What to sync is the
 person's choice on the setup page, and a client only says "sync now".
@@ -110,6 +118,7 @@ one. A computer is either paired (and uses its server workspace) or local; `core
 
 ## Not done yet
 
-- WhatsApp: linking from the setup page, and its sync into the folder.
-- Scheduled syncs (today a sync runs only when someone starts it).
+- WhatsApp: linking from the setup page, and its sync into the folder. It needs a second, long-running
+  container per person who links it ([todos/signal-gateway.md](../todos/signal-gateway.md)).
+- Scheduled syncs, and plain words ("update my email") starting one.
 - Signal's questions in the person's container.

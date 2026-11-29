@@ -9,6 +9,8 @@ Open, in order:
    one with repeated runs (`docs/mapper.agent.md`).
 5. **Local Clef,** so judging and chips work on real data.
 6. **A front end:** Signal (planned), on top of `idli ask`.
+7. **Signal gateway** (`signal-gateway.md`): scheduled syncs, plain words starting a sync, WhatsApp in a
+   person's workspace.
 
 `core.md` is the full running list from io, with every bug, its evidence and its fix (code or prose).
 

@@ -126,6 +126,49 @@ def _sync_line(st):
     return ""
 
 
+STALE_AFTER = 24 * 3600   # data older than this gets a "reply sync" hint under an answer
+HINT_EVERY = 12 * 3600    # at most one hint per person in this window
+
+
+def _ago(secs):
+    h = int(secs // 3600)
+    return f"{h // 24} day{'s' if h // 24 != 1 else ''} ago" if h >= 48 else f"{h} hours ago"
+
+
+def _stale_hint(tester, now=None):
+    """One line to put under an answer when the person's Google data is old, or ''. Shown at most every HINT_EVERY,
+    so people learn `sync` when it matters instead of from a command list (docs/sandboxes.md)."""
+    import datetime as dt
+    from bridges.api import sync as gsync
+    now = time.time() if now is None else now
+    if gsync.problem(tester):  # nothing a `sync` could fix (no Google, no scope, server not set up)
+        return ""
+    st = gsync.status(tester)
+    if st.get("state") == "running":
+        return ""
+    mark = Path(tester["sandbox_dir"]) / ".sync-hint"
+    try:
+        if now - mark.stat().st_mtime < HINT_EVERY:
+            return ""
+    except OSError:
+        pass
+    if st.get("state") == "done" and st.get("finished_at"):
+        age = now - dt.datetime.fromisoformat(st["finished_at"]).timestamp()
+        if age < STALE_AFTER:
+            return ""
+        line = f"Your Google data was last updated {_ago(age)}. Reply *sync* to update it."
+    elif st.get("state") == "never":
+        line = "Your Google data hasn't been synced yet. Reply *sync* to fetch it."
+    else:  # failed or interrupted
+        line = "Your last sync didn't finish. Reply *sync* to try again."
+    try:
+        mark.touch()
+        os.utime(mark, (now, now))
+    except OSError:
+        pass
+    return line
+
+
 def _start_sync(store, tester):
     from bridges.api import sync as gsync
     from bridges.api.server import Config as ApiConfig, run_idli
@@ -230,7 +273,9 @@ def handle_multi_turn(store, sender_aci, body, public_base, attachment=False, in
         return "I can look up files already in your Drive and messages in your synced chats. I can’t upload or share this attachment."
 
     extra = {"IDLI_GOOGLE_ACCOUNT": tester["google_email"]} if tester.get("google_email") else None
-    return ask_fn(text, sandbox=tester["sandbox_dir"], extra_env=extra)
+    reply = ask_fn(text, sandbox=tester["sandbox_dir"], extra_env=extra)
+    hint = _stale_hint(tester)
+    return f"{reply}\n\n{hint}" if hint else reply
 
 
 def serve_multi(account, db, store, public_base, invite_only=False):

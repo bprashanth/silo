@@ -3,6 +3,7 @@
 Fast tests use a stub core and the local runner. The container test runs the real core image (silo-core:<VERSION>)
 and checks that one tester's `idli query` cannot read another tester's sandbox; it is skipped without Docker.
 """
+import datetime as dt
 import json
 import os
 import shutil
@@ -211,6 +212,27 @@ class Api(unittest.TestCase):
                     break
                 time.sleep(0.05)
         self.assertEqual(sync.status(t)['state'], 'done')
+
+    def test_old_data_gets_a_sync_hint_under_answers(self):
+        t = self.google_tester(sync_gmail=True)
+        sbx = Path(t['sandbox_dir'])
+        ask = lambda q, **k: 'An answer.'  # noqa: E731
+        with mock.patch.dict(os.environ, {'IDLI_GOOGLE_CLIENT_FILE': str(self.client)}):
+            r = handle_multi_turn(self.store, 'aci-g', 'what is new?', BASE, ask_fn=ask)
+            self.assertIn("hasn't been synced yet. Reply *sync*", r)
+            self.assertEqual(handle_multi_turn(self.store, 'aci-g', 'and?', BASE, ask_fn=ask), 'An answer.')  # once
+            (sbx / '.sync-hint').unlink()
+            old = dt.datetime.now(dt.timezone.utc) - dt.timedelta(days=3)
+            (sbx / '.sync-status.json').write_text(json.dumps({'state': 'done', 'finished_at': old.isoformat()}))
+            self.assertIn('last updated 3 days ago', handle_multi_turn(self.store, 'aci-g', 'q', BASE, ask_fn=ask))
+            (sbx / '.sync-hint').unlink()
+            (sbx / '.sync-status.json').write_text(json.dumps(
+                {'state': 'done', 'finished_at': dt.datetime.now(dt.timezone.utc).isoformat()}))
+            self.assertEqual(handle_multi_turn(self.store, 'aci-g', 'q', BASE, ask_fn=ask), 'An answer.')  # fresh
+        # no Google client on the server: a `sync` couldn't help, so no hint
+        (sbx / '.sync-status.json').unlink()
+        with mock.patch.dict(os.environ, {'IDLI_GOOGLE_CLIENT_FILE': ''}):
+            self.assertEqual(handle_multi_turn(self.store, 'aci-g', 'q', BASE, ask_fn=ask), 'An answer.')
 
     def test_token_kept_in_cores_format_and_refresh_token_survives(self):
         t = active_tester(self.store, 'aci-a', 'a@example.org')

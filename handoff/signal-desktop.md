@@ -114,8 +114,10 @@ run for the test account's entry synced 195 emails, 7 events and the one file in
 
 ## Not done (the owner decides the order)
 
-- **WhatsApp linking** on the setup page, and its sync.
-- **Scheduled syncs.** A sync runs only when someone starts it.
+- **WhatsApp linking** on the setup page, and its sync: one long-running container per person who links it
+  ([todos/signal-gateway.md](../todos/signal-gateway.md) has the design).
+- **Scheduled syncs.** A sync runs only when someone starts it (or the hint under an answer prompts them).
+- **Plain words starting a sync** ("update my email").
 - **A pairing screen in the desktop app** (io); today `core.py pair` prints the code.
 - **A second tester** over real Signal (only the owner has paired so far).
 - **Signal turns in the same per-tester container.** `bridge.ask` still runs `core/idli` on the host.
