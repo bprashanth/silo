@@ -91,6 +91,8 @@ This option was added on 2026-11-28. A client can also use core where it already
 3. Each call runs in that person's own container, which mounts only their sandbox.
 4. `GET /v1/version` gives the same `{"core", "contract", "commit"}` to check.
 
+[gateway.md](gateway.md) is the guide for a client (pairing, headers, the io desktop as the reference) and
+[sandboxes.md](sandboxes.md) says what the person's sandbox is and how a client triggers a sync.
 [bridges/api](../bridges/api/README.md) has the details. Nothing is installed on the person's computer, so Windows
 works too. The pinned checkout above stays the way to develop and test a client.
 

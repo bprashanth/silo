@@ -44,9 +44,12 @@ def _cfg():
 
 
 def client():
-    p = _cfg() / 'io_oauth_client_gcp.json'
+    """The OAuth client that refreshes tokens. A laptop uses Idli's Desktop client in the config folder. A server
+    sandbox (silo's setup page) names its Web client with IDLI_GOOGLE_CLIENT_FILE, kept outside the sandbox."""
+    p = Path(os.environ.get('IDLI_GOOGLE_CLIENT_FILE') or _cfg() / 'io_oauth_client_gcp.json')
     try:
-        c = json.loads(p.read_text())['installed']
+        j = json.loads(p.read_text())
+        c = j.get('installed') or j['web']
         return c['client_id'], c['client_secret']
     except (OSError, ValueError, KeyError):
         raise ValueError('Idli\'s Google sign-in is not set up on this computer (its OAuth client file is missing).')

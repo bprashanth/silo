@@ -18,6 +18,6 @@ Implementation companion to [signal.md](signal.md) (`AGENTS.md` sibling conventi
 ## Still needed before public `silo.idli.cc` launch
 
 - Register the production Google Web OAuth client and HTTPS reverse proxy callback (`https://silo.idli.cc/oauth/google/callback`) while keeping model endpoints loopback-only.
-- Route `/setup/*` on `silo.idli.cc` to the onboarding server (`/v1/pair/*`, `/v1/idli` and `/v1/version` are routed since 2026-11-28).
+- WhatsApp linking from the setup page (Google sign-in, the real Drive folder list and sync are live since 2026-11-29: [docs/gateway.md](../../docs/gateway.md), [docs/sandboxes.md](../../docs/sandboxes.md)).
 - Per-tester container isolation for `silo-wa-sync` + worker execution (the API's `idli` calls now run in a per-tester container, `bridges/api`; Signal turns still run on the host) (current local prototype isolates per-tester `0700` directories on host; production multi-user should run one unprivileged worker container per tester as described in [signal.md](signal.md)).
 - Two-account live phone acceptance pass with two disposable Google + WhatsApp accounts over real Signal DMs.

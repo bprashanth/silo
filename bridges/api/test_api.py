@@ -10,12 +10,15 @@ import stat
 import subprocess
 import tempfile
 import threading
+import time
 import unittest
+from unittest import mock
 import urllib.error
 import urllib.request
 from pathlib import Path
 
-from bridges.api.server import IMAGE, Config, check_args, start_server
+from bridges.api import sync
+from bridges.api.server import IMAGE, Config, check_args, run_idli, start_server
 from bridges.onboard.store import OnboardStore
 from bridges.signal.bridge import handle_multi_turn
 
@@ -40,8 +43,11 @@ class Api(unittest.TestCase):
         self.store = OnboardStore(self.tmp / 'state')
         stub = self.tmp / 'idli'
         stub.write_text('#!/bin/sh\nif [ "$1" = version ]; then echo \'{"core": "0.6.0", "contract": 1, "commit": null}\'; '
-                        'exit 0; fi\necho "sandbox=$IDLI_SANDBOX account=$IDLI_GOOGLE_ACCOUNT args=$*"\n')
+                        'exit 0; fi\necho "sandbox=$IDLI_SANDBOX account=$IDLI_GOOGLE_ACCOUNT client=$IDLI_GOOGLE_CLIENT_FILE args=$*"\n')
+        self.client = self.tmp / 'web-client.json'
+        self.client.write_text('{"web": {"client_id": "c", "client_secret": "s"}}')
         stub.chmod(stub.stat().st_mode | stat.S_IEXEC)
+        self.stub = stub
         self.srv = start_server(Config(self.store, runner='local', cli=stub), port=0)
         self.url = f'http://127.0.0.1:{self.srv.server_address[1]}'
         threading.Thread(target=self.srv.serve_forever, daemon=True).start()
@@ -79,7 +85,7 @@ class Api(unittest.TestCase):
         self.assertEqual(ga['google_email'], 'a@example.org')
         st, out = self.call('/v1/idli', {'args': ['list', 'mail', '--count']}, ga['token'])
         self.assertEqual(st, 200)
-        self.assertIn(f"sandbox={Path(a['sandbox_dir']).resolve()} account=a@example.org args=list mail --count",
+        self.assertIn(f"sandbox={Path(a['sandbox_dir']).resolve()} account=a@example.org client= args=list mail --count",
                       out['stdout'])
         _, out = self.call('/v1/idli', {'args': ['ask', 'hello']}, gb['token'])
         self.assertIn(f"sandbox={Path(b['sandbox_dir']).resolve()}", out['stdout'])
@@ -148,6 +154,72 @@ class Api(unittest.TestCase):
             activate(self.store, aci, 'o@example.org', 'owner', str(src))
         _, out = self.call('/v1/idli', {'args': ['help']}, self.pair(aci)['token'])
         self.assertIn('account=o@example.org', out['stdout'])
+
+    def google_tester(self, aci='aci-g', email='g@example.org', **scope):
+        t = active_tester(self.store, aci, email)
+        sync.save_google_token(t['sandbox_dir'], email, {'refresh_token': 'r', 'access_token': 'a', 'expires_in': 3600})
+        return self.store.update_tester(t['tester_id'], **scope)
+
+    def wait_sync(self, token):
+        for _ in range(100):
+            st, got = self.call('/v1/sync', token=token)
+            if got.get('state') != 'running':
+                return got
+            time.sleep(0.05)
+        self.fail('sync never finished')
+
+    def test_sync_runs_the_saved_scope_from_a_paired_computer(self):
+        t = self.google_tester(sync_gmail=True, sync_calendar=False, selected_drive_folders=['My Drive/Projects'])
+        tok = self.pair('aci-g')['token']
+        self.assertEqual(self.call('/v1/sync', token=tok)[1], {'state': 'never'})
+        with mock.patch.dict(os.environ, {'IDLI_GOOGLE_CLIENT_FILE': str(self.client)}):
+            st, got = self.call('/v1/sync', {}, tok)
+            self.assertEqual(st, 202)
+            done = self.wait_sync(tok)
+        self.assertEqual(done['state'], 'done', done)
+        said = [d['said'] for d in done['done']]
+        self.assertIn('args=sync gmail', said[0])
+        self.assertIn('args=sync drive --in My Drive/Projects', said[1])
+        self.assertIn(f'client={self.client}', said[0])  # the client file is passed, never copied into the sandbox
+        self.assertFalse(list(Path(t['sandbox_dir']).glob('*client*')))
+        self.assertIn('Last sync finished', handle_multi_turn(self.store, 'aci-g', 'status', BASE))
+        # the raw verb stays refused: the scope comes from the setup page
+        self.assertEqual(self.call('/v1/idli', {'args': ['sync', 'gmail']}, tok)[0], 400)
+
+    def test_sync_refused_without_google_or_scope(self):
+        active_tester(self.store, 'aci-a', 'a@example.org')
+        tok = self.pair('aci-a')['token']
+        with mock.patch.dict(os.environ, {'IDLI_GOOGLE_CLIENT_FILE': str(self.client)}):
+            st, got = self.call('/v1/sync', {}, tok)
+            self.assertEqual((st, got['state']), (400, 'refused'))
+            self.assertIn('Connect Google', got['error'])
+            self.google_tester('aci-n', 'n@example.org', sync_gmail=False, sync_calendar=False)
+            self.assertIn('Nothing to sync', handle_multi_turn(self.store, 'aci-n', 'sync', BASE,
+                                                               sync_fn=lambda st, t: sync.start(None, t, None)))
+
+    def test_signal_sync_and_all_of_drive(self):
+        self.google_tester(sync_gmail=False, sync_calendar=True, selected_drive_folders=['*'])
+        self.assertEqual(sync.plan(self.store.get_tester_by_aci('aci-g')), [['sync', 'gcalendar'], ['sync', 'drive']])
+        self.assertIn('all of Drive', handle_multi_turn(self.store, 'aci-g', 'status', BASE))
+        with mock.patch.dict(os.environ, {'IDLI_GOOGLE_CLIENT_FILE': str(self.client)}):
+            local = lambda store, t: sync.start(Config(store, runner='local', cli=self.stub), t, run_idli)  # noqa: E731
+            self.assertRegex(handle_multi_turn(self.store, 'aci-g', 'sync', BASE, sync_fn=local),
+                             'Syncing your Google data now|Last sync finished')  # the stub can finish first
+            t = self.store.get_tester_by_aci('aci-g')
+            for _ in range(100):
+                if sync.status(t)['state'] != 'running':
+                    break
+                time.sleep(0.05)
+        self.assertEqual(sync.status(t)['state'], 'done')
+
+    def test_token_kept_in_cores_format_and_refresh_token_survives(self):
+        t = active_tester(self.store, 'aci-a', 'a@example.org')
+        self.assertTrue(sync.save_google_token(t['sandbox_dir'], 'A@example.org', {'refresh_token': 'r1', 'access_token': 'x', 'expires_in': 60}))
+        self.assertTrue(sync.save_google_token(t['sandbox_dir'], 'a@example.org', {'access_token': 'y', 'expires_in': 60}))
+        p = Path(t['sandbox_dir']) / '.google' / 'google-tokens' / 'a@example.org.json'
+        j = json.loads(p.read_text())
+        self.assertEqual((j['refresh_token'], j['access_token']), ('r1', 'y'))
+        self.assertEqual(stat.S_IMODE(p.stat().st_mode), 0o600)
 
     def test_existing_signal_commands_unchanged(self):
         """Pairing is additive: hi, confirm, status and questions route as before."""

@@ -74,9 +74,10 @@ The Note to Self bot (`silo-signal`) still runs from the main checkout on `idli_
 |---|---|---|
 | Onboarding state | `~/.local/share/silo-onboard` (0700): `onboard.sqlite3`, `testers/<id>/` | `rm -r` it after stopping both services |
 | The owner as the first tester | `python3 -m bridges.onboard.admin activate` (new, owner-only: no web setup page, since the public Google OAuth client isn't registered). Its `store.duckdb` is a **copy** of the old single-peer sandbox `~/.local/share/silo-signal-bot/owner`, which is left as it was | `disconnect` on Signal deletes the copy |
-| The bot in multi-tester mode | drop-in `~/.config/systemd/user/silo-signal-bot.service.d/multi-tester.conf`: `python3 -m bridges.signal.bridge` from the worktree, `IDLI_ONBOARD_STATE`, `IDLI_ONBOARD_INVITE_ONLY=1` (strangers get no reply), `IDLI_ONBOARD_PUBLIC_BASE=https://silo.idli.cc` | delete the drop-in, `systemctl --user daemon-reload`, restart: back to single-peer mode on the main checkout |
-| The API | `~/.config/systemd/user/silo-api.service`: `bridges.api.server` on 127.0.0.1:18771, docker runner, image `silo-core:0.6.0` | `systemctl --user disable --now silo-api` |
-| The public route | io's router (`muse_prefix_proxy.py`, port 8185, which is what `silo.idli.cc` reaches through the tunnel) sends `/v1/pair/*`, `/v1/idli` and `/v1/version` to 18771. No Cloudflare change: the same Access service token that guards the models guards these | revert the io commit and restart `muse-prefix-proxy` |
+| The bot in multi-tester mode | drop-in `~/.config/systemd/user/silo-signal-bot.service.d/multi-tester.conf`: `python3 -m bridges.signal.bridge` from the worktree, `IDLI_ONBOARD_STATE`, `IDLI_ONBOARD_INVITE_ONLY=0` since 2026-11-29 (the Cloudflare email gate on `/setup` decides who gets in), `IDLI_ONBOARD_PUBLIC_BASE=https://silo.idli.cc`, `IDLI_GOOGLE_CLIENT_FILE` | delete the drop-in, `systemctl --user daemon-reload`, restart: back to single-peer mode on the main checkout |
+| The API | `~/.config/systemd/user/silo-api.service`: `bridges.api.server` on 127.0.0.1:18771, docker runner, image `silo-core:0.6.1`, `IDLI_GOOGLE_CLIENT_FILE` | `systemctl --user disable --now silo-api` |
+| The setup page (2026-11-29) | `~/.config/systemd/user/silo-onboard.service`: `bridges.onboard.server` on 127.0.0.1:18770, `--public-base https://silo.idli.cc`. The Google **Web** client's ID and secret come from `~/.local/share/silo-onboard/google-web.env` (0600, made from `~/.config/idlisseus/io_oauth_client_gcp_webapp.json`); `IDLI_GOOGLE_CLIENT_FILE` points at that JSON | `systemctl --user disable --now silo-onboard` |
+| The public route | io's router (`muse_prefix_proxy.py`, port 8185, which is what `silo.idli.cc` reaches through the tunnel) sends `/v1/pair/*`, `/v1/idli`, `/v1/sync` and `/v1/version` to 18771, and `/setup/*` and `/oauth/google/callback` to 18770. Cloudflare Access: the service token guards `/v1/*`; an email allow-list guards `/setup` and `/oauth` | revert the io commit and restart `muse-prefix-proxy` |
 
 **Live pass, 2026-11-28 21:50 IST, over real Signal:** the owner sent `status`, then `pair 502862`, from their
 phone. The DGX's desktop app claimed its token (`desktop/core.py pair`, through the router on 8185). Then, through
@@ -88,18 +89,34 @@ phone. The DGX's desktop app claimed its token (`desktop/core.py pair`, through 
 Two earlier codes expired because those messages went to another chat, not because anything failed: the bot
 received nothing in that time. A second computer (the laptop) pairs the same way; `status` names each one.
 
+**2026-11-29: the setup page is real.** Google sign-in works through `silo.idli.cc` (owner's browser, a test
+account). The page lists the person's real Drive folders (18 for the test account, 1.4 s) and offers "All of my
+Drive"; the demo placeholders now appear only with `--demo`. Its sync is real: `core/idli sync` in the person's
+container, the same function as Signal's new `sync` and the API's new `POST /v1/sync` (bridges/api/sync.py). A real
+run for the test account's entry synced 195 emails, 7 events and the one file in a picked folder in 107 s, and
+`list events --count` then gave 7. The guides: [docs/gateway.md](../docs/gateway.md),
+[docs/sandboxes.md](../docs/sandboxes.md).
+
 **Agents managing this repo, check:**
 
 1. **The worktree is now production for the paired-DM bot.** Don't switch its branch or leave it dirty. When
    `signal-desktop` merges, point the drop-in's `WorkingDirectory` at the main checkout and remove the worktree.
 2. **Core changes reach the API only through the image.** Rebuild `silo-core:<VERSION>` and restart `silo-api`.
-3. **`setup` replies with a `silo.idli.cc/setup/...` link that isn't routed yet.** The web setup page (and Google
-   OAuth) is the next public piece; until then new testers are added with `bridges.onboard.admin activate`.
-4. **Logs:** `journalctl --user -u silo-signal-bot -u silo-api`. The API logs method, path and status only.
+3. **The Google Web client's secret lives outside every sandbox.** It is mounted read-only into a container only
+   while that person's sync runs. Don't copy it into a tester folder.
+4. **A Google sign-in always leaves a refresh token** in `<sandbox>/.google/google-tokens/<email>.json`, the format
+   core reads. `save_google_token` keeps the old refresh token when Google doesn't send a new one.
+5. **WhatsApp on the setup page is not real yet:** its list is empty outside `--demo` and the page says so.
+6. **Leftover test entry:** `t_59f47178a553` ("browser test", not a Signal account) holds the test account's
+   synced data from the 2026-11-29 check. Delete it with `disconnect_tester(..., delete_data=True)` when done.
+7. **Logs:** `journalctl --user -u silo-signal-bot -u silo-api -u silo-onboard`. The servers log method, path and
+   status only.
 
 ## Not done (the owner decides the order)
 
-- **`/setup/*` and the Google OAuth callback on `silo.idli.cc`** (the onboarding server isn't running).
+- **WhatsApp linking** on the setup page, and its sync.
+- **Scheduled syncs.** A sync runs only when someone starts it.
+- **A pairing screen in the desktop app** (io); today `core.py pair` prints the code.
 - **A second tester** over real Signal (only the owner has paired so far).
 - **Signal turns in the same per-tester container.** `bridge.ask` still runs `core/idli` on the host.
 

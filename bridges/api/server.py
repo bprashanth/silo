@@ -4,6 +4,8 @@ own container. The contract is the `idli` command itself (docs/clients.md); this
   POST /v1/pair/start   {"label": "Asha's laptop"}       -> {"pair_id", "code", "poll", "expires_at", "say"}
   POST /v1/pair/claim   {"pair_id", "poll"}              -> 202 pending | 200 {"token", "google_email"} | 410
   POST /v1/idli         {"args": ["list", "mail", ...]}  -> {"exit", "stdout", "stderr"}   (Authorization: Bearer)
+  POST /v1/sync                                          -> 202 {"state": "running", ...} | 400 {"state": "refused"}
+  GET  /v1/sync                                          -> {"state": never|running|done|failed|interrupted, ...}
   GET  /v1/version                                       -> the core's `idli version -o json`
   GET  /v1/health
 
@@ -27,6 +29,8 @@ from http import HTTPStatus
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
+from bridges.api import sync
+from bridges.api.sync import IN_CONTAINER_CLIENT
 from bridges.onboard.store import OnboardStore
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -53,7 +57,8 @@ def check_args(args):
         return 'too many or too long arguments'
     verb = next((a for a in args if not re.fullmatch(r'-v+', a)), '')
     if verb not in VERBS:
-        return f'`{verb}` is not available from a paired computer' + (' (sync from the setup page)' if verb == 'sync' else '')
+        return f'`{verb}` is not available from a paired computer' + (
+            ' (POST /v1/sync syncs the scope chosen on the setup page)' if verb == 'sync' else '')
     return ''
 
 
@@ -67,7 +72,10 @@ def tester_env(tester, inside):
     return env
 
 
-def run_idli(cfg, tester, args):
+def run_idli(cfg, tester, args, google_client=None, timeout=None):
+    """Run `idli <args>` for this tester: in a fresh container that mounts only their sandbox (docker), or as a
+    subprocess (local, tests only). `google_client` (a host path) is the OAuth client a sync refreshes tokens with;
+    it is mounted read-only for that call alone (bridges/api/sync.py)."""
     sbx = Path(tester['sandbox_dir']).resolve()
     if cfg.store.sandboxes_dir not in sbx.parents:
         raise RuntimeError('sandbox outside the onboarding state')
@@ -75,17 +83,24 @@ def run_idli(cfg, tester, args):
         d.mkdir(parents=True, exist_ok=True, mode=0o700)
     if cfg.runner == 'local':
         env = {'PATH': os.environ.get('PATH', '/usr/bin:/bin'), **tester_env(tester, str(sbx))}
+        if google_client:
+            env['IDLI_GOOGLE_CLIENT_FILE'] = str(google_client)
         cmd = [str(cfg.cli), *args]
     else:
         env = None
         e = tester_env(tester, '/sandbox')
+        mounts = ['-v', f'{sbx}:/sandbox']
+        if google_client:
+            e['IDLI_GOOGLE_CLIENT_FILE'] = IN_CONTAINER_CLIENT
+            mounts += ['-v', f'{Path(google_client).resolve()}:{IN_CONTAINER_CLIENT}:ro']
         cmd = ['docker', 'run', '--rm', '-i', '--network', 'host', '--read-only', '--tmpfs', '/tmp',
                '--cap-drop', 'ALL', '--security-opt', 'no-new-privileges', '--pids-limit', '256',
                '--memory', '4g', '--user', f'{os.getuid()}:{os.getgid()}',
                '--name', f"silo-core-{tester['tester_id']}-{time.time_ns()}",
-               '-v', f'{sbx}:/sandbox', *sum((['-e', f'{k}={v}'] for k, v in e.items()), []),
+               *mounts, *sum((['-e', f'{k}={v}'] for k, v in e.items()), []),
                cfg.image, *args]
-    p = subprocess.run(cmd, env=env, stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=cfg.timeout)
+    p = subprocess.run(cmd, env=env, stdin=subprocess.DEVNULL, capture_output=True, text=True,
+                       timeout=timeout or cfg.timeout)
     return {'exit': p.returncode, 'stdout': p.stdout, 'stderr': p.stderr[-4000:]}
 
 
@@ -115,7 +130,16 @@ def make_handler(cfg):
                 raise ValueError('body too large')
             return json.loads(self.rfile.read(n) or b'{}')
 
+        def _tester(self):
+            auth = self.headers.get('Authorization') or ''
+            return cfg.store.tester_for_device(auth[7:].strip() if auth.startswith('Bearer ') else '')
+
         def do_GET(self):
+            if self.path == '/v1/sync':
+                tester = self._tester()
+                if not tester:
+                    return self._json({'error': 'not paired, or the pairing was removed'}, HTTPStatus.UNAUTHORIZED)
+                return self._json(sync.status(tester))
             if self.path == '/v1/health':
                 return self._json({'ok': True})
             if self.path == '/v1/version':
@@ -142,9 +166,14 @@ def make_handler(cfg):
                 t = got['tester']
                 return self._json({'status': 'ok', 'token': got['token'], 'device_id': got['device_id'],
                                    'google_email': t.get('google_email') or '', 'label': t.get('label') or ''})
+            if self.path == '/v1/sync':
+                tester = self._tester()
+                if not tester:
+                    return self._json({'error': 'not paired, or the pairing was removed'}, HTTPStatus.UNAUTHORIZED)
+                st = sync.start(cfg, tester, run_idli)
+                return self._json(st, HTTPStatus.BAD_REQUEST if st['state'] == 'refused' else HTTPStatus.ACCEPTED)
             if self.path == '/v1/idli':
-                auth = self.headers.get('Authorization') or ''
-                tester = cfg.store.tester_for_device(auth[7:].strip() if auth.startswith('Bearer ') else '')
+                tester = self._tester()
                 if not tester:
                     return self._json({'error': 'not paired, or the pairing was removed'}, HTTPStatus.UNAUTHORIZED)
                 err = check_args(body.get('args'))

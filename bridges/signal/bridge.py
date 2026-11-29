@@ -99,7 +99,7 @@ def _coverage_summary(tester):
     parts = []
     if tester.get("google_email"):
         folders = tester.get("selected_drive_folders") or []
-        g_bits = [f"{len(folders)} Drive folder(s)"]
+        g_bits = ["all of Drive" if "*" in folders else f"{len(folders)} Drive folder(s)"]
         if tester.get("sync_gmail"):
             g_bits.append("Gmail")
         if tester.get("sync_calendar"):
@@ -112,7 +112,28 @@ def _coverage_summary(tester):
     return "\n".join("• " + p for p in parts) if parts else "• No sources synced yet."
 
 
-def handle_multi_turn(store, sender_aci, body, public_base, attachment=False, invite_only=False, ask_fn=ask):
+def _sync_line(st):
+    state = st.get("state")
+    steps = ", ".join(d["step"].replace("sync ", "") for d in st.get("done") or [])
+    if state == "running":
+        return "Syncing now" + (f" ({steps} done)" if steps else "")
+    if state == "done":
+        return f"Last sync finished {st.get('finished_at', '')[:16].replace('T', ' ')} UTC ({steps})"
+    if state == "failed":
+        return f"Last sync failed: {st.get('error', '')}"
+    if state == "interrupted":
+        return "The last sync stopped part way. Send `sync` to run it again."
+    return ""
+
+
+def _start_sync(store, tester):
+    from bridges.api import sync as gsync
+    from bridges.api.server import Config as ApiConfig, run_idli
+    return gsync.start(ApiConfig(store), tester, run_idli)
+
+
+def handle_multi_turn(store, sender_aci, body, public_base, attachment=False, invite_only=False, ask_fn=ask,
+                      sync_fn=_start_sync):
     """Route one direct Signal message using per-tester onboarding bindings (deployment/alpha/signal.md)."""
     text = (body or "").strip()
     low = text.lower()
@@ -188,10 +209,20 @@ def handle_multi_turn(store, sender_aci, body, public_base, attachment=False, in
             f"{base}/setup/{tok}"
         )
 
+    if low in ("sync", "/sync"):  # the same saved-scope sync as the setup page and POST /v1/sync
+        st = sync_fn(store, tester)
+        if st["state"] == "refused":
+            return st["error"]
+        return ("Syncing your Google data now, with the scope you picked. Send `status` to see how it went."
+                if st["state"] == "running" else _sync_line(st))
+
     if low in ("status", "/status"):
+        from bridges.api import sync as gsync
         devs = store.list_devices(tester["tester_id"])
         names = ", ".join(d["label"] or "unnamed" for d in devs)
+        last = _sync_line(gsync.status(tester))
         return ("Workspace active (read-only):\n" + _coverage_summary(tester)
+                + (f"\n• {last}" if last else "")
                 + (f"\n• {len(devs)} paired computer(s): {names}" if devs else "")
                 + "\n\nSend `setup` to change scope or `disconnect` to erase.")
 

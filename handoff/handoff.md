@@ -4,8 +4,10 @@ Last updated 2026-11-26. Keep this current: whoever ends a session rewrites the 
 
 Current docs & evidence: [Model sizing & hardware cost narrative](../narrative/jetson-8gb-model-sizing.md) · [Alpha testing guide](../narrative/ALPHA_TESTING.md) · [WhatsApp search narrative](../narrative/whatsapp-search.md) · [Core WhatsApp v2 benchmark](../benchmarks/runs/2026-11-25-whatsapp-core-v2/README.md) · [CLI cheatsheet](../docs/cheatsheet.md) · [Team setup](../deployment/team/README.md).
 
-> **2026-11-28, branch `signal-desktop`:** desktop pairing through Signal (`pair <code>`) and a per-tester `idli` API
-> (`bridges/api`). To review: [handoff/signal-desktop.md](signal-desktop.md), which says what changed and what to check.
+> **2026-11-28/29, branch `signal-desktop`:** desktop pairing through Signal (`pair <code>`), a per-tester `idli` API
+> (`bridges/api`), and a real setup page (Google sign-in, real Drive folders, sync in the person's container). Live on
+> the DGX. To review: [handoff/signal-desktop.md](signal-desktop.md). The design: [docs/gateway.md](../docs/gateway.md)
+> and [docs/sandboxes.md](../docs/sandboxes.md).
 
 ## What this repo is
 

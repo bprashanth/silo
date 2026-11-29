@@ -41,7 +41,11 @@ three things:
 
 `--runner local` is for tests and a single-owner machine only.
 
-**Verbs:** a paired computer may run every verb except `sync`. Syncing goes through the setup page, which picks the
+**Sync:** `POST /v1/sync` starts the sync of the scope the person picked on the setup page (Gmail, Calendar, all of
+Drive or some folders), in their container; `GET /v1/sync` reports it. The same function runs from the setup page
+and from `sync` on Signal ([docs/sandboxes.md](../../docs/sandboxes.md), [sync.py](sync.py)).
+
+**Verbs:** a paired computer may run every verb except `sync` through `/v1/idli`. Syncing goes through `/v1/sync`, and the setup page picks the
 scope. Each call sets:
 - `IDLI_SANDBOX`;
 - `IDLI_GOOGLE_ACCOUNT` (the tester's Google address);
@@ -67,6 +71,7 @@ core/.venv/bin/python -m bridges.api.server --state ~/.local/share/silo-onboard 
   - `POST /v1/pair/start`
   - `POST /v1/pair/claim`
   - `POST /v1/idli`
+  - `POST /v1/sync`, `GET /v1/sync`
 - **The log** records the method, path and status only. It never records request bodies or tokens.
 
 ## Not done yet
