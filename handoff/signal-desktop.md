@@ -140,3 +140,21 @@ run for the test account's entry synced 195 emails, 7 events and the one file in
   snapshot unless `IDLI_WHATSAPP_SNAPSHOT` points there. Checked on the DGX up to the printed page.
 - **Groups only** on the setup page and in what the core container receives (`groups.json`).
 - **Checked live:** a linking start on the test entry showed a QR code, and `forget` removed it.
+
+## 2026-11-30: the team laptop path is unchanged and verified
+
+**Keep `./setup.sh` as it is.** It works end to end, checked in a fresh clone on the DGX:
+`./setup.sh --config <team config> --account <email>` sets up the CLI. `bridges/whatsapp/start.sh` (run by setup when
+Docker is up) pulls `bprashanth/silo-wa-sync:latest` from Docker Hub, starts the always-on reader `silo-wa-local` and
+prints the page to scan. `idli sync whatsapp --in "<group>"` then reads `.silo/wa/snapshot.json` (`.env` sets
+`IDLI_WHATSAPP_SNAPSHOT`). The cheatsheet commands (`size`, `list chats`, `list messages --in … --where`,
+`summarise messages --in … --search …`, `ask --new`) all ran against a synced group.
+
+- A change that moved setup.sh onto the on-demand reader (8dbd990, core 0.6.3) was reverted (7ebc8bb). The owner wants
+  this path simple, and it already worked.
+- `idli sync whatsapp`'s own link-and-fetch (core 0.6.2, `lib/whatsapp_local.py`) runs only when
+  `IDLI_WHATSAPP_SNAPSHOT` is unset, so never in a team checkout. It builds `silo-wa-sync:<VERSION>` locally. If that
+  path is used more widely, push that tag to `bprashanth/` on Docker Hub and pull it, rather than building. Ask the
+  owner before pushing.
+- `idli ask` keeps a history: after a failed answer, the same question replays it ("you asked this again"). Use
+  `ask --new` when testing. `summarise messages --in X` needs `--search`, as the cheatsheet shows.
