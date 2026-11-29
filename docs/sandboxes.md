@@ -108,11 +108,13 @@ read-only linked device ([bridges/whatsapp](../bridges/whatsapp/README.md), imag
 
 ```
 <state>/wa/<tester_id>/whatsmeow.db     the linked-device keys: only this container mounts this folder
-<state>/wa/<tester_id>/snapshot.json    the last 14 days; mounted read-only into the core container for a sync
+<state>/wa/<tester_id>/snapshot.json    the last 14 days, groups and one-to-one chats
+<state>/wa/<tester_id>/groups.json      groups only; the one WhatsApp file mounted (read-only) into a sync
 ```
 
-The WhatsApp step is `idli sync whatsapp --from-snapshot /run/idli/whatsapp-snapshot.json --in <chat> …` for the
-chats picked on the setup page. **The keys are never in the core container,** where model-written SQL runs
+**Groups only.** The setup page lists only WhatsApp groups, and the core container gets `groups.json`, a copy of
+the snapshot with one-to-one chats removed, so a person's DMs never reach idli. The WhatsApp step is
+`idli sync whatsapp --from-snapshot /run/idli/whatsapp-snapshot.json --in <group> …` for the groups picked. **The keys are never in the core container,** where model-written SQL runs
 (`ContainerWall.test_whatsapp_sync_sees_the_snapshot_never_the_keys`). WhatsApp holds messages for an offline device
 only for a while, so a sync at least weekly keeps nothing from being missed. There's no send path in the code.
 
@@ -127,7 +129,11 @@ only for a while, so a sync at least weekly keeps nothing from being missed. The
 
 The `idli` CLI on someone's own computer (`core/idli`, or io's desktop app in local mode) keeps its own sandbox under
 `~/idli-insights`. Those syncs are **user-managed**: the person runs `idli sync` themselves, with Idli's Desktop
-OAuth client. Silo's server never reads, copies or syncs a local sandbox, and a server workspace never syncs from
+OAuth client. `idli sync whatsapp` works the same way as the server, on demand: the first time it starts the
+WhatsApp container in linking mode and prints the page with the QR code (`--phone <number>` for an 8-digit code
+instead), and afterwards it fetches with `--once`. Keys stay in `~/idli-insights/whatsapp` (`IDLI_WHATSAPP_STATE`),
+outside the sandbox ([core/lib/whatsapp_local.py](../core/lib/whatsapp_local.py)). Locally it keeps one-to-one
+chats too; that computer is the person's own. Silo's server never reads, copies or syncs a local sandbox, and a server workspace never syncs from
 one. A computer is either paired (and uses its server workspace) or local; `core.py unpair` switches back.
 
 ## Code map

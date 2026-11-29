@@ -266,7 +266,8 @@ class Api(unittest.TestCase):
                                                      'sender': 'A', 'sender_id': 'u1', 'body': 'the DICE doc'}]},
             {'id': 'g2', 'name': 'Family', 'rows': [{'id': 'm2', 't': '2026-11-28T11:00:00+05:30',
                                                    'sender': 'B', 'sender_id': 'u2', 'body': 'FAMILY-CANARY'}]}],
-            'dms': []}))
+            'dms': [{'id': 'd1', 'name': 'Jam Buns', 'rows': [{'id': 'm3', 't': '2026-11-28T12:00:00+05:30',
+                                                              'sender': 'C', 'sender_id': 'u3', 'body': 'DM-CANARY'}]}]}))
         return t
 
     def test_whatsapp_in_the_plan_and_its_refusals(self):
@@ -286,7 +287,8 @@ class Api(unittest.TestCase):
         fetched = []
         st = sync.run(cfg, t, run_idli, fetch_wa=lambda x: fetched.append(x['tester_id']) or '')
         self.assertEqual((st['state'], fetched), ('done', [t['tester_id']]), st)
-        self.assertIn(f"args=sync whatsapp --from-snapshot {wa.snapshot(t)} --in Jam Buns", st['done'][0]['said'])
+        self.assertIn(f"args=sync whatsapp --from-snapshot {wa.folder(t) / 'groups.json'} --in Jam Buns", st['done'][0]['said'])
+        self.assertEqual(json.loads((wa.folder(t) / 'groups.json').read_text())['dms'], [])  # DMs never reach core
         st = sync.run(cfg, t, run_idli, fetch_wa=lambda x: 'WhatsApp unlinked this device. Link it again on the setup page.')
         self.assertEqual(st['state'], 'failed')
         self.assertIn('unlinked', handle_multi_turn(self.store, 'aci-w', '/status', BASE))
@@ -357,6 +359,7 @@ class ContainerWall(unittest.TestCase):
             got = run(cfg, t, ['query', 'SELECT string_agg(body, \' \') FROM messages'])
             self.assertIn('DICE', got['stdout'], got['stderr'])
             self.assertNotIn('FAMILY-CANARY', got['stdout'])
+            self.assertNotIn('DM-CANARY', got['stdout'])  # a one-to-one chat, even one named like the group
             keys = wa.folder(t) / 'whatsmeow.db'
             leak = run(cfg, t, ['query', f"SELECT content FROM read_text('{keys}')"])
             self.assertNotIn('KEYS-CANARY-5521', leak['stdout'] + leak['stderr'])

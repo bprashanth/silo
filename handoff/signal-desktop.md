@@ -135,6 +135,8 @@ run for the test account's entry synced 195 emails, 7 events and the one file in
   `snapshot.json` copied to `~/.local/share/silo-onboard/wa/t_a30c069e1705/`. A real `--once` fetch took 5 s (19
   groups, 53 chats, 2,026 messages in 14 days). The owner's tester is marked WhatsApp-linked; no chats picked yet.
   Rollback: `docker start silo-wa-smoke` (and delete the copy, since two clients with one key fight).
-- **Side effect:** the DGX's local `idli sync whatsapp` defaults to the old smoke snapshot, which no longer updates.
-  Local syncs are user-managed; point `IDLI_WHATSAPP_SNAPSHOT` elsewhere or restart the smoke container if needed.
+- **Local `idli sync whatsapp` (core 0.6.2):** links its own device the first time (prints the page; `--phone` for
+  a code), then fetches with `--once`; keys in `~/idli-insights/whatsapp`. It no longer reads the old smoke
+  snapshot unless `IDLI_WHATSAPP_SNAPSHOT` points there. Checked on the DGX up to the printed page.
+- **Groups only** on the setup page and in what the core container receives (`groups.json`).
 - **Checked live:** a linking start on the test entry showed a QR code, and `forget` removed it.

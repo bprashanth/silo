@@ -215,7 +215,7 @@ def run(cfg, tester, run_idli, fetch_wa=None):
                     st['done'].append({'step': 'sync whatsapp', 'exit': 1, 'said': why})
                     st.update(state='failed', error=why)
                     break
-                r = run_idli(cfg, tester, args, wa_snapshot=wa.snapshot(tester), timeout=SYNC_TIMEOUT)
+                r = run_idli(cfg, tester, args, wa_snapshot=wa.groups_snapshot(tester), timeout=SYNC_TIMEOUT)
             else:
                 r = run_idli(cfg, tester, args, google_client=cf, timeout=SYNC_TIMEOUT)
             last = (r['stdout'].strip().splitlines() or [''])[-1][:300]

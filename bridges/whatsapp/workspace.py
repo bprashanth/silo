@@ -8,7 +8,8 @@ The container (main.go, image silo-wa-sync:<VERSION>) runs in three short-lived 
 Its folder holds the linked-device keys and is never mounted into the core container, where model-written SQL
 runs. Only snapshot.json is, read-only, for the length of a sync:
   <state>/wa/<tester_id>/whatsmeow.db     the keys (0700 folder)
-  <state>/wa/<tester_id>/snapshot.json    the last 14 days of messages, which core's `sync whatsapp` reads
+  <state>/wa/<tester_id>/snapshot.json    the last 14 days of messages, groups and one-to-one chats
+  <state>/wa/<tester_id>/groups.json      the same, groups only: the only WhatsApp file core ever sees
   <state>/wa/<tester_id>/link.json        the local port and page token while linking
 """
 import json
@@ -37,6 +38,20 @@ def folder(tester):
 
 def snapshot(tester):
     return folder(tester) / 'snapshot.json'
+
+
+def groups_snapshot(tester):
+    """Write groups.json (snapshot.json without one-to-one chats) and return its path. Only groups are offered
+    and synced: a person's DMs never reach the core container."""
+    src, dst = snapshot(tester), folder(tester) / 'groups.json'
+    data = json.loads(src.read_text())
+    data['dms'] = []
+    tmp = dst.with_suffix('.tmp')
+    fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+    with os.fdopen(fd, 'w') as f:
+        json.dump(data, f)
+    os.replace(tmp, dst)
+    return dst
 
 
 def linked(tester):
@@ -113,10 +128,9 @@ def link_status(tester):
         except (OSError, ValueError, urllib.error.URLError):
             return {'linking': True, 'status': 'starting', 'paired': False}
     if linked(tester):
-        chats = list_chats(snapshot(tester))
+        groups = list_chats(snapshot(tester))
         return {'linking': False, 'paired': True, 'status': 'linked', 'window_days': DAYS,
-                'groups': sum(c['kind'] == 'group' for c in chats), 'dms': sum(c['kind'] == 'dm' for c in chats),
-                'messages': sum(c['messages'] for c in chats)}
+                'groups': len(groups), 'messages': sum(c['messages'] for c in groups)}
     return {'linking': False, 'paired': False, 'status': 'not linked'}
 
 
@@ -137,9 +151,10 @@ def fetch(tester):
     except subprocess.TimeoutExpired:
         _docker('rm', '-f', _name(tester))
         return 'WhatsApp took too long to answer.'
-    if p.returncode == 4:
+    if p.returncode in (3, 4):  # 3: never finished linking; 4: unlinked from the phone
         (d / 'whatsmeow.db').unlink(missing_ok=True)
-        return 'WhatsApp unlinked this device. Link it again on the setup page.'
+        return ('WhatsApp unlinked this device. Link it again on the setup page.' if p.returncode == 4
+                else 'Link WhatsApp on the setup page first.')
     if p.returncode:
         return 'WhatsApp could not be reached.'
     return ''
@@ -160,8 +175,8 @@ def forget(tester):
         shutil.rmtree(d, ignore_errors=True)
 
 
-def list_chats(snapshot_path):
-    """Chat names and message counts from a snapshot.json."""
+def list_chats(snapshot_path, groups_only=True):
+    """Group names and message counts from a snapshot.json (one-to-one chats too only if groups_only=False)."""
     p = Path(snapshot_path).expanduser() if snapshot_path else None
     if not p or not p.is_file():
         return []
@@ -170,7 +185,7 @@ def list_chats(snapshot_path):
     except (OSError, ValueError):
         return []
     out = []
-    for kind, key in (('group', 'groups'), ('dm', 'dms')):
+    for kind, key in (('group', 'groups'), ('dm', 'dms'))[:1 if groups_only else 2]:
         for item in data.get(key) or []:
             name = (item.get('name') or '').strip()
             cnt = int(item.get('fetched') or len(item.get('rows') or item.get('messages') or []))

@@ -305,6 +305,7 @@ def parser():
     s.add_argument('--no-cards', action='store_true', help='read the text but make no summary cards now')
     s.add_argument('--no-embed', action='store_true', help='make no embeddings now (search then matches words only)')
     s.add_argument('--from-snapshot', dest='from_snapshot', help='WhatsApp JSON snapshot path to ingest')
+    s.add_argument('--phone', help='WhatsApp: link with an 8-digit code for this number (country code first) instead of a QR code')
     s.add_argument('--days', type=int, default=None, help='rolling window in days for chat sync (e.g. 14)')
     s.add_argument('--in', '--folder', dest='in_scopes', action='append',
                    help='only sync specific Drive folders or WhatsApp chats/groups (repeatable or comma-separated)')
@@ -2156,6 +2157,18 @@ def main(argv=None):
         print(json.dumps(info) if a.out == 'json' else
               f"idli core {info['core']} (contract {info['contract']}" + (f", commit {info['commit'][:12]})" if info['commit'] else ')'))
         return 0
+    if argv[:1] == ['sync'] and parser().parse_args(argv).what == 'whatsapp':
+        a = parser().parse_args(argv)
+        if not a.from_snapshot and not os.environ.get('IDLI_WHATSAPP_SNAPSHOT'):
+            # On your own computer: link once (prints the page), then fetch what's new (lib/whatsapp_local.py)
+            import subprocess
+            from lib import whatsapp_local
+            try:
+                snap = whatsapp_local.ensure_snapshot(a.phone)
+            except (ValueError, OSError, subprocess.SubprocessError) as e:
+                print(f'idli: {e}', file=sys.stderr)
+                return 2
+            argv = [*argv, '--from-snapshot', str(snap)]
     if argv[:1] == ['sync'] and parser().parse_args(argv).what != 'whatsapp':
         from lib import google_api
         acct = account(parser().parse_args(argv).role)

@@ -529,10 +529,10 @@ def _render_setup_html(token, cfg):
       <div class="source-box">
         <div>
           <div class="source-head">
-            <div class="source-title">WhatsApp Groups &amp; Chats</div>
+            <div class="source-title">WhatsApp Groups</div>
             <span id="wa-count" class="pill muted">0 selected</span>
           </div>
-          <input type="text" id="filter-wa" placeholder="Filter groups or chats..." style="margin-top:10px" oninput="renderPickers()">
+          <input type="text" id="filter-wa" placeholder="Filter groups..." style="margin-top:10px" oninput="renderPickers()">
           <div id="wa-list" class="picker-list"></div>
           <div class="footnote">Tip: Start with 1–3 work groups. Personal/family chats stay unchecked by default.</div>
         </div>
@@ -1206,8 +1206,8 @@ def make_handler(cfg: OnboardConfig):
                 # Linked already: mark it. Otherwise start this person's linking container (QR code or phone code).
                 live = wa.link_status(sess['tester'])
                 if live.get('paired'):
-                    lbl = (f"Linked ({live.get('groups', 0)} groups, {live.get('dms', 0)} chats, "
-                           f"{live.get('messages', 0)} messages in the last {live.get('window_days', wa.DAYS)} days)")
+                    lbl = (f"Linked ({live.get('groups', 0)} groups, {live.get('messages', 0)} messages in the last "
+                           f"{live.get('window_days', wa.DAYS)} days)")
                     cfg.store.update_tester(sess['tester_id'], wa_connected=True, wa_label=lbl)
                 else:
                     try:
@@ -1270,6 +1270,9 @@ def make_handler(cfg: OnboardConfig):
                 if gsync.ALL_DRIVE in folders:
                     folders = [gsync.ALL_DRIVE]
                 t0 = sess['tester']
+                if not cfg.wa_shared:  # groups only: a name that isn't one of this person's groups is dropped
+                    groups = {c['name'] for c in cfg.available_wa_chats(t0)}
+                    chats = [c for c in chats if c in groups]
                 if not folders and not chats and not (t0['google_email'] and (t0['sync_gmail'] or t0['sync_calendar'])):
                     return self._send_json({'error': 'Pick Gmail, Calendar, some Drive folders or a WhatsApp chat.'},
                                            HTTPStatus.BAD_REQUEST)

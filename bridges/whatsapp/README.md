@@ -13,7 +13,8 @@ Silo's server doesn't keep this running. [workspace.py](workspace.py) starts it 
 | `--once [--once-timeout 120s]` | connect, take what WhatsApp queued while it was off, save `snapshot.json`, exit. Exit 3: not linked; 4: unlinked from the phone |
 | `--logout` | unlink this device and exit |
 
-Image: `docker build -t silo-wa-sync:$(cat VERSION) bridges/whatsapp`. See [docs/sandboxes.md](../../docs/sandboxes.md).
+Image: `docker build -t silo-wa-sync:$(cat VERSION) bridges/whatsapp`. On a person's own computer,
+`idli sync whatsapp` (core 0.6.2+) runs the same modes as `idli-wa-local` and builds the image if it's missing. See [docs/sandboxes.md](../../docs/sandboxes.md).
 
 ## Smoke test on the DGX
 
