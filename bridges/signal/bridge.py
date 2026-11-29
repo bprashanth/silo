@@ -156,9 +156,9 @@ def _stale_hint(tester, now=None):
         age = now - dt.datetime.fromisoformat(st["finished_at"]).timestamp()
         if age < STALE_AFTER:
             return ""
-        line = f"Your Google data was last updated {_ago(age)}. Reply /sync to update it."
+        line = f"Your data was last updated {_ago(age)}. Reply /sync to update it."
     elif st.get("state") == "never":
-        line = "Your Google data hasn't been synced yet. Reply /sync to fetch it."
+        line = "Your data hasn't been synced yet. Reply /sync to fetch it."
     else:  # failed or interrupted
         line = "Your last sync didn't finish. Reply /sync to try again."
     try:
@@ -178,7 +178,7 @@ def _start_sync(store, tester):
 HELP = (
     "Commands:\n"
     "/status  what's connected, the last sync and your paired computers\n"
-    "/sync  update your Google data now\n"
+    "/sync  update your Google and WhatsApp data now\n"
     "/setup  a link to change what you share\n"
     "/pair 123456  connect a computer (it shows you the number)\n"
     "/unpair  remove every paired computer\n"
@@ -241,6 +241,8 @@ def handle_multi_turn(store, sender_aci, body, public_base, attachment=False, in
         )
 
     if low in ("disconnect", "/disconnect"):
+        from bridges.whatsapp import workspace as wa
+        wa.forget(tester)  # unlink the WhatsApp device and delete its keys
         store.disconnect_tester(tester["tester_id"], delete_data=True)
         return "Disconnected. Your accounts have been unlinked and your sandbox data was deleted."
 
@@ -277,7 +279,7 @@ def handle_multi_turn(store, sender_aci, body, public_base, attachment=False, in
         st = sync_fn(store, tester)
         if st["state"] == "refused":
             return st["error"]
-        return ("Syncing your Google data now, with the scope you picked. Send /status to see how it went."
+        return ("Syncing now, with what you picked on the setup page. Send /status to see how it went."
                 if st["state"] == "running" else _sync_line(st))
 
     if low in ("status", "/status"):

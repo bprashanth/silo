@@ -24,27 +24,21 @@ person shouldn't have to learn commands. In order of what matters:
 5. **Done: the setup page button.** "Sync selected items" on the page from `setup`.
 6. **Done: clients.** Any client can offer a "Sync now" button that calls `POST /v1/sync` (io's `desktop/idli sync`).
 
-## WhatsApp in a person's workspace (to do; design, not built)
+## WhatsApp in a person's workspace (done 2026-11-29; see docs/sandboxes.md)
 
-WhatsApp only delivers messages to a linked device while it is connected, so it can't use the per-call containers.
+Built as an **on-demand** container per person, not an always-on one (the owner's call): it runs while the person
+links on the setup page, for a few seconds before each sync (`--once`: connect, take what WhatsApp queued while it
+was off, save, exit), and once more on `/disconnect` (`--logout`). Keys in `<state>/wa/<tester_id>/`, outside the
+sandbox; only `snapshot.json` is mounted, read-only, into the core container. No send path in the code.
+[bridges/whatsapp/workspace.py](../bridges/whatsapp/workspace.py).
 
-- **One long-running container per person, only if they link WhatsApp** (`silo-wa-<tester_id>`), next to the
-  per-call core containers, which don't change.
-- It mounts its own key folder and `<sbx>/whatsapp/`, where it writes a spool of incoming messages. It never writes
-  `store.duckdb`; the next sync or question in the core container ingests the spool (one writer to the store).
-- **No send path in the code at all** (the owner's rule: absolutely no sending by anyone).
-- Linking: the setup page shows the QR code this container produces; the person scans it under Linked devices.
-  The chat list on the page then comes from this container (today it says linking isn't available yet).
-- Not one shared process for everyone: it would hold every person's WhatsApp keys in one place.
-- Costs and risks to tell people: tens of MB per idle person; WhatsApp unlinks after about 14 days with the phone
-  offline (scan again); unofficial linked-device clients carry a small risk of the account being blocked.
-- `/disconnect` stops and removes the container with the folder.
-- **Why idli doesn't run in this container too** (asked 2026-11-29): `idli ask` runs SQL the model writes, and
-  DuckDB can read any file the process can see, so a message crafted to steer the model could read the WhatsApp
-  keys and hand over the account. Keep the keys where only this container sees them, outside the folder the core
-  container mounts (for example `<state>/wa-keys/<tester_id>/`, not `<sbx>/whatsapp/`); only the spool goes in
-  `<sbx>`. Most people won't link WhatsApp, and a per-call start is 0.17 s, so one combined container saves little.
-  One container per person doing both is possible later if the keys stay out of idli's reach.
+- **Why idli doesn't run in this container** (asked 2026-11-29): `idli ask` runs SQL the model writes, and DuckDB
+  can read any file the process can see, so a message crafted to steer the model could read the WhatsApp keys and
+  hand over the account. `ContainerWall.test_whatsapp_sync_sees_the_snapshot_never_the_keys` checks the wall.
+- **Open:** WhatsApp holds messages for an offline linked device for a limited time (we understand about 30 days)
+  and unlinks it if the phone is offline about 14 days. A sync at least weekly is needed; scheduled syncs (above)
+  would cover it. Tell people that unofficial linked-device clients carry a small risk of the account being blocked.
+- **Open:** the snapshot keeps 14 days. A longer window is a flag (`--days`) once someone needs it.
 
 ## Containers stay per call
 

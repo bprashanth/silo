@@ -72,10 +72,12 @@ def tester_env(tester, inside):
     return env
 
 
-def run_idli(cfg, tester, args, google_client=None, timeout=None):
+def run_idli(cfg, tester, args, google_client=None, wa_snapshot=None, timeout=None):
     """Run `idli <args>` for this tester: in a fresh container that mounts only their sandbox (docker), or as a
     subprocess (local, tests only). `google_client` (a host path) is the OAuth client a sync refreshes tokens with;
-    it is mounted read-only for that call alone (bridges/api/sync.py)."""
+    it is mounted read-only for that call alone (bridges/api/sync.py). `wa_snapshot` (a host path) likewise: the
+    person's WhatsApp snapshot.json, never the folder with their WhatsApp keys (bridges/whatsapp/workspace.py)."""
+    from bridges.whatsapp.workspace import IN_CONTAINER_SNAPSHOT
     sbx = Path(tester['sandbox_dir']).resolve()
     if cfg.store.sandboxes_dir not in sbx.parents:
         raise RuntimeError('sandbox outside the onboarding state')
@@ -85,7 +87,7 @@ def run_idli(cfg, tester, args, google_client=None, timeout=None):
         env = {'PATH': os.environ.get('PATH', '/usr/bin:/bin'), **tester_env(tester, str(sbx))}
         if google_client:
             env['IDLI_GOOGLE_CLIENT_FILE'] = str(google_client)
-        cmd = [str(cfg.cli), *args]
+        cmd = [str(cfg.cli), *(str(wa_snapshot) if a == IN_CONTAINER_SNAPSHOT else a for a in args)]
     else:
         env = None
         e = tester_env(tester, '/sandbox')
@@ -93,6 +95,8 @@ def run_idli(cfg, tester, args, google_client=None, timeout=None):
         if google_client:
             e['IDLI_GOOGLE_CLIENT_FILE'] = IN_CONTAINER_CLIENT
             mounts += ['-v', f'{Path(google_client).resolve()}:{IN_CONTAINER_CLIENT}:ro']
+        if wa_snapshot:
+            mounts += ['-v', f'{Path(wa_snapshot).resolve()}:{IN_CONTAINER_SNAPSHOT}:ro']
         cmd = ['docker', 'run', '--rm', '-i', '--network', 'host', '--read-only', '--tmpfs', '/tmp',
                '--cap-drop', 'ALL', '--security-opt', 'no-new-privileges', '--pids-limit', '256',
                '--memory', '4g', '--user', f'{os.getuid()}:{os.getgid()}',

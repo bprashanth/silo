@@ -108,6 +108,5 @@ A new client needs the same five calls: `GET /v1/version` (check `contract`), `P
 
 ## Not done yet
 
-- WhatsApp linking from the setup page (the chat list is empty there until it is).
 - A pairing screen inside the desktop app (today the code is printed by `core.py pair`).
 - Signal's own questions still run `core/idli` on the host, not in the person's container.

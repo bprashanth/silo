@@ -24,6 +24,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
 from bridges.api import sync as gsync
+from bridges.whatsapp import workspace as wa
 from bridges.onboard.store import OnboardStore, ROLE_EXAMPLES, extract_intent_signals
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -135,6 +136,12 @@ class OnboardConfig:
         self._folder_cache = {}
 
     @property
+    def wa_shared(self):
+        """One shared snapshot or linking page (local --demo testing). Otherwise each person links their own
+        WhatsApp container (bridges/whatsapp/workspace.py)."""
+        return bool(self.wa_snapshot or self.wa_pair_url)
+
+    @property
     def oauth_configured(self):
         return bool(self.google_client_id and self.google_client_secret)
 
@@ -159,8 +166,11 @@ class OnboardConfig:
                 return real
         return list(DEMO_DRIVE_FOLDERS) if self.demo else []
 
-    def available_wa_chats(self):
-        real = list_snapshot_chats(self.wa_snapshot)
+    def available_wa_chats(self, tester=None):
+        if self.wa_shared:
+            real = list_snapshot_chats(self.wa_snapshot)
+        else:
+            real = wa.list_chats(wa.snapshot(tester)) if tester else []
         if real or not self.demo:
             return real
         return [
@@ -171,7 +181,9 @@ class OnboardConfig:
             {'name': 'Family Chat (Private)', 'kind': 'group', 'messages': 210, 'active_at': ''},
         ]
 
-    def wa_live_status(self):
+    def wa_live_status(self, tester=None):
+        if not self.wa_shared:
+            return wa.link_status(tester) if tester else None
         if not self.wa_pair_url:
             return None
         try:
@@ -219,14 +231,10 @@ class OnboardConfig:
                 coverage['wa_synced_messages'] = int(m.group(2))
             coverage['notes'].append(proc.stdout.strip())
         elif tester['wa_connected'] and tester['selected_wa_chats']:
-            # Preview mode without a live snapshot file: record selected scope cleanly
-            chats_map = {c['name']: c['messages'] for c in self.available_wa_chats()}
+            # Per-person WhatsApp: the sync itself runs in gsync.start (in the person's container); here, counts
+            chats_map = {c['name']: c['messages'] for c in self.available_wa_chats(tester)}
             coverage['wa_synced_chats'] = len(tester['selected_wa_chats'])
             coverage['wa_synced_messages'] = sum(chats_map.get(c, 0) for c in tester['selected_wa_chats'])
-            coverage['notes'].append(
-                f"Preview scope saved for {coverage['wa_synced_chats']} WhatsApp chats "
-                f"(~{coverage['wa_synced_messages']} messages)."
-            )
 
         # 2. Drive scope (real sync if OAuth token exists for this tester; otherwise preview/recorded scope)
         if tester['google_email'] and tester['selected_drive_folders']:
@@ -472,6 +480,8 @@ def _render_setup_html(token, cfg):
           </div>
           <div id="wa-details" class="footnote" style="margin-top:10px">Link via QR code or 8-digit phone code (single-phone friendly).</div>
           <div id="wa-pair-panel" class="pair-inline hidden">
+            <div id="wa-qr" class="footnote">Starting...</div>
+            <div class="footnote" style="margin:6px 0">Or link with your phone number:</div>
             <div style="display:flex;gap:6px">
               <input type="text" id="wa-phone" placeholder="919876543210 (country + number)">
               <button type="button" class="btn btn-outline btn-sm" onclick="requestWaCode()">Get code</button>
@@ -690,6 +700,14 @@ function renderState() {{
     wBadge.className = 'pill muted';
     wBtn.textContent = STATE.wa_pair_url ? 'Link with phone code / QR' : 'Link WhatsApp (Read-Only)';
     wBtn.className = 'btn btn-primary';
+    const live = STATE.wa_live || {{}};
+    if (live.linking) {{
+      document.getElementById('wa-pair-panel').classList.remove('hidden');
+      document.getElementById('wa-qr').innerHTML = live.qr_png
+        ? '<img src="' + live.qr_png + '" alt="WhatsApp QR code" style="width:220px;display:block;margin:6px auto"><div class="footnote">In WhatsApp: Linked devices, then Link a device.</div>'
+        : (live.paired ? 'Linked. Fetching recent messages...' : 'Starting...');
+      waPoll();
+    }}
   }}
 
   if (t.role) pickRole(t.role);
@@ -809,9 +827,26 @@ async function saveToggles() {{
   }});
 }}
 
+let WA_POLL = null;
+function waPoll() {{
+  if (WA_POLL) return;
+  WA_POLL = setInterval(async () => {{
+    const r = await fetch(BASE + '/state');
+    if (!r.ok) return;
+    const d = await r.json();
+    const live = d.wa_live || {{}};
+    if (live.paired || !live.linking) {{
+      clearInterval(WA_POLL); WA_POLL = null;
+      if (live.paired) {{ await connectWhatsApp(); return; }}
+    }}
+    STATE = d;
+    renderState();
+  }}, 2000);
+}}
+
 async function connectWhatsApp() {{
   document.getElementById('err-1').textContent = '';
-  if (STATE.wa_pair_url && !(STATE.wa_live && STATE.wa_live.paired)) {{
+  if (!STATE.wa_per_person && STATE.wa_pair_url && !(STATE.wa_live && STATE.wa_live.paired)) {{
     document.getElementById('wa-pair-panel').classList.remove('hidden');
     return;
   }}
@@ -1028,13 +1063,14 @@ def make_handler(cfg: OnboardConfig):
             return {
                 'demo': cfg.demo or not cfg.oauth_configured,
                 'oauth_configured': cfg.oauth_configured,
-                'wa_pair_url': bool(cfg.wa_pair_url),
-                'wa_live': cfg.wa_live_status(),
+                'wa_pair_url': bool(cfg.wa_pair_url) or not cfg.wa_shared,
+                'wa_per_person': not cfg.wa_shared,
+                'wa_live': cfg.wa_live_status(tester),
                 'tester': tester,
                 'confirm_code': sess.get('confirm_code') or '',
                 'available_folders': cfg.available_drive_folders(tester),
                 'sync': gsync.status(tester),
-                'available_chats': cfg.available_wa_chats(),
+                'available_chats': cfg.available_wa_chats(tester),
             }
 
         def do_GET(self):
@@ -1166,6 +1202,29 @@ def make_handler(cfg: OnboardConfig):
                 )
                 return self._send_json({'ok': True})
 
+            if sub == '/whatsapp/connect' and not cfg.wa_shared:
+                # Linked already: mark it. Otherwise start this person's linking container (QR code or phone code).
+                live = wa.link_status(sess['tester'])
+                if live.get('paired'):
+                    lbl = (f"Linked ({live.get('groups', 0)} groups, {live.get('dms', 0)} chats, "
+                           f"{live.get('messages', 0)} messages in the last {live.get('window_days', wa.DAYS)} days)")
+                    cfg.store.update_tester(sess['tester_id'], wa_connected=True, wa_label=lbl)
+                else:
+                    try:
+                        wa.start_link(sess['tester'])
+                    except Exception as e:  # noqa: BLE001
+                        return self._send_json({'error': f'WhatsApp linking could not start ({type(e).__name__}).'},
+                                               HTTPStatus.BAD_GATEWAY)
+                return self._send_json(self._state_payload(cfg.store.get_session(token)))
+
+            if sub == '/whatsapp/pair-phone' and not cfg.wa_shared:
+                body = self._read_json()
+                try:
+                    wa.start_link(sess['tester'])
+                    return self._send_json(wa.pair_phone(sess['tester'], body.get('phone', '')))
+                except Exception as e:  # noqa: BLE001
+                    return self._send_json({'error': f'WhatsApp error: {type(e).__name__}'}, HTTPStatus.BAD_GATEWAY)
+
             if sub == '/whatsapp/connect':
                 live = cfg.wa_live_status()
                 if live and live.get('paired'):
@@ -1198,7 +1257,7 @@ def make_handler(cfg: OnboardConfig):
                 sig = extract_intent_signals(
                     body.get('intended_use', ''),
                     available_folders=cfg.available_drive_folders(sess['tester']),
-                    available_chats=cfg.available_wa_chats(),
+                    available_chats=cfg.available_wa_chats(sess['tester']),
                 )
                 return self._send_json(sig)
 
@@ -1214,7 +1273,7 @@ def make_handler(cfg: OnboardConfig):
                 if not folders and not chats and not (t0['google_email'] and (t0['sync_gmail'] or t0['sync_calendar'])):
                     return self._send_json({'error': 'Pick Gmail, Calendar, some Drive folders or a WhatsApp chat.'},
                                            HTTPStatus.BAD_REQUEST)
-                sig = extract_intent_signals(intended_use, cfg.available_drive_folders(t0), cfg.available_wa_chats())
+                sig = extract_intent_signals(intended_use, cfg.available_drive_folders(t0), cfg.available_wa_chats(t0))
                 tester = cfg.store.update_tester(
                     sess['tester_id'],
                     selected_drive_folders=folders,
@@ -1228,14 +1287,16 @@ def make_handler(cfg: OnboardConfig):
                 except Exception as e:
                     return self._send_json({'error': str(e)}, HTTPStatus.INTERNAL_SERVER_ERROR)
                 cfg.store.update_tester(sess['tester_id'], coverage_json=coverage)
-                if tester['google_email']:  # Gmail, Calendar and Drive: core's sync, in the tester's container
+                tester = cfg.store.get_tester(sess['tester_id'])
+                if gsync.plan(tester) and not gsync.problem(tester):  # core's sync, in the tester's container
                     from bridges.api.server import Config as ApiConfig, run_idli
-                    gsync.start(ApiConfig(cfg.store), cfg.store.get_tester(sess['tester_id']), run_idli)
+                    gsync.start(ApiConfig(cfg.store), tester, run_idli)
                 if sess['tester']['status'] != 'active':
                     cfg.store.issue_confirm_code(token)
                 return self._send_json(self._state_payload(cfg.store.get_session(token)))
 
             if sub == '/disconnect':
+                wa.forget(sess['tester'])
                 cfg.store.disconnect_tester(sess['tester_id'], delete_data=True)
                 return self._send_json({'ok': True})
 

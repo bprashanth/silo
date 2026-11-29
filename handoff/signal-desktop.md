@@ -106,7 +106,8 @@ run for the test account's entry synced 195 emails, 7 events and the one file in
    while that person's sync runs. Don't copy it into a tester folder.
 4. **A Google sign-in always leaves a refresh token** in `<sandbox>/.google/google-tokens/<email>.json`, the format
    core reads. `save_google_token` keeps the old refresh token when Google doesn't send a new one.
-5. **WhatsApp on the setup page is not real yet:** its list is empty outside `--demo` and the page says so.
+5. **WhatsApp on the setup page is real since 2026-11-29 (evening):** per-person, on-demand containers
+   ([docs/sandboxes.md](../docs/sandboxes.md)). The owner's existing link moved into their workspace.
 6. **Leftover test entry:** `t_59f47178a553` ("browser test", not a Signal account) holds the test account's
    synced data from the 2026-11-29 check. Delete it with `disconnect_tester(..., delete_data=True)` when done.
 7. **Logs:** `journalctl --user -u silo-signal-bot -u silo-api -u silo-onboard`. The servers log method, path and
@@ -114,8 +115,6 @@ run for the test account's entry synced 195 emails, 7 events and the one file in
 
 ## Not done (the owner decides the order)
 
-- **WhatsApp linking** on the setup page, and its sync: one long-running container per person who links it
-  ([todos/signal-gateway.md](../todos/signal-gateway.md) has the design).
 - **Scheduled syncs.** A sync runs only when someone starts it (or the hint under an answer prompts them).
 - **Plain words starting a sync** ("update my email").
 - **A pairing screen in the desktop app** (io); today `core.py pair` prints the code.
@@ -126,3 +125,16 @@ run for the test account's entry synced 195 emails, 7 events and the one file in
 
 - Silo: [the chronology entry](../chronology/2026-11-28T1954-signal-desktop-pairing.md).
 - io: `chronology/2026-11-28T1954-desktop-pairs-through-signal.md`.
+
+## 2026-11-29 evening: WhatsApp per person, on demand
+
+- **Built:** [bridges/whatsapp/workspace.py](../bridges/whatsapp/workspace.py) and three new modes in `main.go`
+  (`--once`, `--logout`, a linking window). Image `silo-wa-sync:0.2.0`, built on the DGX. The sync plan gained a
+  WhatsApp step; the setup page links per person (QR code or phone code) and lists the person's real chats.
+- **The owner's link moved:** `silo-wa-smoke` was **stopped, not removed**, and its `whatsmeow.db` and
+  `snapshot.json` copied to `~/.local/share/silo-onboard/wa/t_a30c069e1705/`. A real `--once` fetch took 5 s (19
+  groups, 53 chats, 2,026 messages in 14 days). The owner's tester is marked WhatsApp-linked; no chats picked yet.
+  Rollback: `docker start silo-wa-smoke` (and delete the copy, since two clients with one key fight).
+- **Side effect:** the DGX's local `idli sync whatsapp` defaults to the old smoke snapshot, which no longer updates.
+  Local syncs are user-managed; point `IDLI_WHATSAPP_SNAPSHOT` elsewhere or restart the smoke container if needed.
+- **Checked live:** a linking start on the test entry showed a QR code, and `forget` removed it.

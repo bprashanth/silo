@@ -66,6 +66,9 @@ scope is saved on their tester row; [sync.py](../bridges/api/sync.py) `plan()` t
 There is **one sync function and three ways to start it**. All three run the same plan, in the same container, and
 write the same status file:
 
+Each sync runs Google's steps (Gmail, Calendar, Drive) once Google is connected, and WhatsApp's once it is linked
+and chats are picked; either alone is fine.
+
 | Started from | How | Who |
 |---|---|---|
 | The setup page | "Sync selected items" (step 3) | the person, after Google sign-in or a scope change |
@@ -91,6 +94,28 @@ The status a client reads back:
 `interrupted` means the process running it went away part way; starting it again carries on (core skips what it
 already has).
 
+## WhatsApp: a second container, only when needed
+
+WhatsApp gives messages only to a linked device that connects, so each person who links WhatsApp gets their own
+read-only linked device ([bridges/whatsapp](../bridges/whatsapp/README.md), image `silo-wa-sync:<VERSION>`). It
+**doesn't stay running**:
+
+| When | Mode | What it does |
+|---|---|---|
+| The person links on the setup page | linking | shows a QR code or phone code; exits 45 s after history stops arriving, or after 15 minutes |
+| Before the WhatsApp step of every sync | `--once` | connects, takes what WhatsApp queued while it was off, saves `snapshot.json`, exits (about 5 s) |
+| `/disconnect` | `--logout` | unlinks the device; then its folder is deleted |
+
+```
+<state>/wa/<tester_id>/whatsmeow.db     the linked-device keys: only this container mounts this folder
+<state>/wa/<tester_id>/snapshot.json    the last 14 days; mounted read-only into the core container for a sync
+```
+
+The WhatsApp step is `idli sync whatsapp --from-snapshot /run/idli/whatsapp-snapshot.json --in <chat> …` for the
+chats picked on the setup page. **The keys are never in the core container,** where model-written SQL runs
+(`ContainerWall.test_whatsapp_sync_sees_the_snapshot_never_the_keys`). WhatsApp holds messages for an offline device
+only for a while, so a sync at least weekly keeps nothing from being missed. There's no send path in the code.
+
 ## What reads the folder: questions
 
 | From | Call | Runs |
@@ -113,12 +138,11 @@ one. A computer is either paired (and uses its server workspace) or local; `core
 | Setup page, Google sign-in, the real Drive folder list | [bridges/onboard/server.py](../bridges/onboard/server.py) |
 | The sync plan, status and lock | [bridges/api/sync.py](../bridges/api/sync.py) |
 | The container runner, `/v1/idli`, `/v1/sync` | [bridges/api/server.py](../bridges/api/server.py) |
+| The WhatsApp container per person: link, fetch, forget | [bridges/whatsapp/workspace.py](../bridges/whatsapp/workspace.py), [main.go](../bridges/whatsapp/main.go) |
 | Signal's `sync` and `status` | [bridges/signal/bridge.py](../bridges/signal/bridge.py) |
 | Refreshing tokens with a Web client | core [lib/google_api.py](../core/lib/google_api.py) `client()` (`IDLI_GOOGLE_CLIENT_FILE`) |
 
 ## Not done yet
 
-- WhatsApp: linking from the setup page, and its sync into the folder. It needs a second, long-running
-  container per person who links it ([todos/signal-gateway.md](../todos/signal-gateway.md)).
 - Scheduled syncs, and plain words ("update my email") starting one.
 - Signal's questions in the person's container.

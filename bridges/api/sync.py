@@ -1,4 +1,4 @@
-"""Sync a tester's Google data into their sandbox, with the scope they chose on the setup page.
+"""Sync a tester's Google and WhatsApp data into their sandbox, with the scope they chose on the setup page.
 
 One function, three callers: the setup page (after "Sync selected items"), `sync` on Signal, and a paired computer's
 `POST /v1/sync` (docs/sandboxes.md). Each step is `core/idli sync ...` in that tester's own container
@@ -7,6 +7,8 @@ One function, three callers: the setup page (after "Sync selected items"), `sync
 Where things live, per tester (docs/sandboxes.md):
   <sandbox>/.google/google-tokens/<email>.json   the refresh token, in core's format (lib/google_api.py), 0600
   <sandbox>/.sync-status.json                     {"state": never|running|done|failed|interrupted, ...}
+WhatsApp: before its step, bridges/whatsapp/workspace.fetch starts the person's WhatsApp container just long enough to
+take what was queued while it was off; only its snapshot.json is mounted, read-only, into the core container.
 The OAuth client (a Web client) stays outside every sandbox: IDLI_GOOGLE_CLIENT_FILE on the host, mounted read-only
 into the container for the length of a sync.
 """
@@ -25,6 +27,7 @@ ALL_DRIVE = '*'
 FOLDER_MIME = 'application/vnd.google-apps.folder'
 SYNC_TIMEOUT = 4 * 3600
 IN_CONTAINER_CLIENT = '/run/idli/google-client.json'
+WA_STEP = ['sync', 'whatsapp']
 
 
 def _now():
@@ -123,17 +126,23 @@ def list_drive_folders(sandbox, email, limit=3000):
 
 
 def plan(tester):
-    """The `idli` calls for this tester's saved scope."""
+    """The `idli` calls for this tester's saved scope: Google's once Google is connected, WhatsApp's once linked
+    and chats are picked."""
+    from bridges.whatsapp import workspace as wa
     steps = []
-    if tester.get('sync_gmail'):
-        steps.append(['sync', 'gmail'])
-    if tester.get('sync_calendar'):
-        steps.append(['sync', 'gcalendar'])
-    folders = [f for f in tester.get('selected_drive_folders') or [] if f]
-    if ALL_DRIVE in folders:
-        steps.append(['sync', 'drive'])
-    elif folders:
-        steps.append(['sync', 'drive', *sum((['--in', f] for f in folders), [])])
+    if tester.get('google_email'):
+        if tester.get('sync_gmail'):
+            steps.append(['sync', 'gmail'])
+        if tester.get('sync_calendar'):
+            steps.append(['sync', 'gcalendar'])
+        folders = [f for f in tester.get('selected_drive_folders') or [] if f]
+        if ALL_DRIVE in folders:
+            steps.append(['sync', 'drive'])
+        elif folders:
+            steps.append(['sync', 'drive', *sum((['--in', f] for f in folders), [])])
+    chats = [c for c in tester.get('selected_wa_chats') or [] if c]
+    if tester.get('wa_connected') and chats:
+        steps.append([*WA_STEP, '--from-snapshot', wa.IN_CONTAINER_SNAPSHOT, *sum((['--in', c] for c in chats), [])])
     return steps
 
 
@@ -164,16 +173,23 @@ def _locked(tester):
 
 def problem(tester):
     """Why this tester can't sync now, or ''."""
-    if not tester.get('google_email') or not token_path(tester['sandbox_dir'], tester['google_email']).is_file():
+    from bridges.whatsapp import workspace as wa
+    steps = plan(tester)
+    if not steps:
+        if not tester.get('google_email') and not tester.get('wa_connected'):
+            return 'Connect Google or link WhatsApp on the setup page first.'
+        return 'Nothing to sync: pick Gmail, Calendar, Drive or WhatsApp chats on the setup page.'
+    google = [s for s in steps if s[:2] != WA_STEP]
+    if google and not token_path(tester['sandbox_dir'], tester['google_email']).is_file():
         return 'Connect Google on the setup page first.'
-    if not plan(tester):
-        return 'Nothing to sync: pick Gmail, Calendar or Drive on the setup page.'
-    if not client_file() or not client_file().is_file():
+    if google and (not client_file() or not client_file().is_file()):
         return 'Syncing is not set up on this server.'
+    if len(google) < len(steps) and not wa.linked(tester):
+        return 'Link WhatsApp on the setup page first.'
     return ''
 
 
-def run(cfg, tester, run_idli):
+def run(cfg, tester, run_idli, fetch_wa=None):
     """Run the plan now, in this thread. Returns the final status. Only one sync per tester at a time."""
     sbx = Path(tester['sandbox_dir'])
     err = problem(tester)
@@ -190,9 +206,18 @@ def run(cfg, tester, run_idli):
     st = {'state': 'running', 'started_at': _now(), 'steps': [' '.join(s[:2]) for s in steps], 'done': []}
     try:
         _write_private(st_path, st)
+        from bridges.whatsapp import workspace as wa
         cf = client_file()
         for args in steps:
-            r = run_idli(cfg, tester, args, google_client=cf, timeout=SYNC_TIMEOUT)
+            if args[:2] == WA_STEP:
+                why = (fetch_wa or wa.fetch)(tester)  # bring snapshot.json up to date first
+                if why:
+                    st['done'].append({'step': 'sync whatsapp', 'exit': 1, 'said': why})
+                    st.update(state='failed', error=why)
+                    break
+                r = run_idli(cfg, tester, args, wa_snapshot=wa.snapshot(tester), timeout=SYNC_TIMEOUT)
+            else:
+                r = run_idli(cfg, tester, args, google_client=cf, timeout=SYNC_TIMEOUT)
             last = (r['stdout'].strip().splitlines() or [''])[-1][:300]
             st['done'].append({'step': ' '.join(args[:2]), 'exit': r['exit'], 'said': last})
             if r['exit'] != 0:
@@ -211,7 +236,7 @@ def run(cfg, tester, run_idli):
     return st
 
 
-def start(cfg, tester, run_idli):
+def start(cfg, tester, run_idli, fetch_wa=None):
     """Start a sync in the background and return at once with the status the person should see."""
     err = problem(tester)
     if err:
@@ -219,7 +244,7 @@ def start(cfg, tester, run_idli):
     st = status(tester)
     if st.get('state') == 'running':
         return st
-    threading.Thread(target=run, args=(cfg, tester, run_idli), daemon=True).start()
+    threading.Thread(target=run, args=(cfg, tester, run_idli, fetch_wa), daemon=True).start()
     for _ in range(20):  # give it a moment to take the lock, so the caller sees "running"
         time.sleep(0.05)
         st = status(tester)

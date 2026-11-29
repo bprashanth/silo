@@ -22,6 +22,7 @@ from bridges.api import sync
 from bridges.api.server import IMAGE, Config, check_args, run_idli, start_server
 from bridges.onboard.store import OnboardStore
 from bridges.signal.bridge import handle_multi_turn
+from bridges.whatsapp import workspace as wa
 
 BASE = 'https://silo.example'
 
@@ -205,7 +206,7 @@ class Api(unittest.TestCase):
         with mock.patch.dict(os.environ, {'IDLI_GOOGLE_CLIENT_FILE': str(self.client)}):
             local = lambda store, t: sync.start(Config(store, runner='local', cli=self.stub), t, run_idli)  # noqa: E731
             self.assertRegex(handle_multi_turn(self.store, 'aci-g', 'sync', BASE, sync_fn=local),
-                             'Syncing your Google data now|Last sync finished')  # the stub can finish first
+                             'Syncing now|Last sync finished')  # the stub can finish first
             t = self.store.get_tester_by_aci('aci-g')
             for _ in range(100):
                 if sync.status(t)['state'] != 'running':
@@ -249,6 +250,46 @@ class Api(unittest.TestCase):
         self.assertEqual(asked, [])
         handle_multi_turn(self.store, 'aci-a', 'status of my order?', BASE, ask_fn=ask)  # not a command
         self.assertEqual(asked, ['status of my order?'])
+
+    def wa_tester(self, aci='aci-w', chats=('Jam Buns',)):
+        """Active, no Google, WhatsApp linked (a keys file and a snapshot in <state>/wa/<id>/), chats picked."""
+        tok, t = self.store.create_setup_session(aci)
+        self.store.update_tester(t['tester_id'], wa_connected=True, selected_wa_chats=list(chats),
+                                 sync_gmail=False, sync_calendar=False)
+        self.store.confirm_from_signal(aci, self.store.issue_confirm_code(tok))
+        t = self.store.get_tester_by_aci(aci)
+        d = wa.folder(t)
+        d.mkdir(parents=True)
+        (d / 'whatsmeow.db').write_text('KEYS-CANARY-5521')
+        (d / 'snapshot.json').write_text(json.dumps({'provider': 'whatsapp', 'groups': [
+            {'id': 'g1', 'name': 'Jam Buns', 'rows': [{'id': 'm1', 't': '2026-11-28T10:00:00+05:30',
+                                                     'sender': 'A', 'sender_id': 'u1', 'body': 'the DICE doc'}]},
+            {'id': 'g2', 'name': 'Family', 'rows': [{'id': 'm2', 't': '2026-11-28T11:00:00+05:30',
+                                                   'sender': 'B', 'sender_id': 'u2', 'body': 'FAMILY-CANARY'}]}],
+            'dms': []}))
+        return t
+
+    def test_whatsapp_in_the_plan_and_its_refusals(self):
+        t = self.wa_tester()
+        self.assertEqual(sync.plan(t), [['sync', 'whatsapp', '--from-snapshot', wa.IN_CONTAINER_SNAPSHOT,
+                                         '--in', 'Jam Buns']])
+        self.assertEqual(sync.problem(t), '')  # no Google needed for WhatsApp alone
+        self.assertNotIn(Path(t['sandbox_dir']), wa.folder(t).parents)  # the keys live outside the sandbox
+        (wa.folder(t) / 'whatsmeow.db').unlink()
+        self.assertEqual(sync.problem(t), 'Link WhatsApp on the setup page first.')
+        tok, n = self.store.create_setup_session('aci-none')
+        self.assertIn('Connect Google or link WhatsApp', sync.problem(self.store.get_tester(n['tester_id'])))
+
+    def test_whatsapp_sync_fetches_then_ingests_only_the_snapshot(self):
+        t = self.wa_tester()
+        cfg = Config(self.store, runner='local', cli=self.stub)
+        fetched = []
+        st = sync.run(cfg, t, run_idli, fetch_wa=lambda x: fetched.append(x['tester_id']) or '')
+        self.assertEqual((st['state'], fetched), ('done', [t['tester_id']]), st)
+        self.assertIn(f"args=sync whatsapp --from-snapshot {wa.snapshot(t)} --in Jam Buns", st['done'][0]['said'])
+        st = sync.run(cfg, t, run_idli, fetch_wa=lambda x: 'WhatsApp unlinked this device. Link it again on the setup page.')
+        self.assertEqual(st['state'], 'failed')
+        self.assertIn('unlinked', handle_multi_turn(self.store, 'aci-w', '/status', BASE))
 
     def test_token_kept_in_cores_format_and_refresh_token_survives(self):
         t = active_tester(self.store, 'aci-a', 'a@example.org')
@@ -298,6 +339,27 @@ class ContainerWall(unittest.TestCase):
             # the same query outside a container does read it: why --runner local is for tests only
             loc = run_idli(Config(store, runner='local'), b, ['query', f"SELECT content FROM read_text('{secret}')"])
             self.assertIn('CANARY-A-7731', loc['stdout'], loc['stderr'])
+        finally:
+            subprocess.run(['chmod', '-R', 'u+rwX', str(tmp)])
+            shutil.rmtree(tmp, ignore_errors=True)
+
+
+    def test_whatsapp_sync_sees_the_snapshot_never_the_keys(self):
+        """A real container: the picked chat is ingested from the read-only snapshot; the other chat isn't; and the
+        WhatsApp keys file can't be read from inside, because its folder isn't mounted."""
+        tmp = Path(tempfile.mkdtemp())
+        try:
+            t = Api.wa_tester(type('T', (), {'store': OnboardStore(tmp / 'state')})(), 'aci-w')
+            cfg = Config(OnboardStore(tmp / 'state'), runner='docker')
+            from bridges.api.server import run_idli as run
+            st = sync.run(cfg, t, run, fetch_wa=lambda x: '')
+            self.assertEqual(st['state'], 'done', st)
+            got = run(cfg, t, ['query', 'SELECT string_agg(body, \' \') FROM messages'])
+            self.assertIn('DICE', got['stdout'], got['stderr'])
+            self.assertNotIn('FAMILY-CANARY', got['stdout'])
+            keys = wa.folder(t) / 'whatsmeow.db'
+            leak = run(cfg, t, ['query', f"SELECT content FROM read_text('{keys}')"])
+            self.assertNotIn('KEYS-CANARY-5521', leak['stdout'] + leak['stderr'])
         finally:
             subprocess.run(['chmod', '-R', 'u+rwX', str(tmp)])
             shutil.rmtree(tmp, ignore_errors=True)

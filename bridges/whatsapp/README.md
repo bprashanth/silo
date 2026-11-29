@@ -2,6 +2,19 @@
 
 Lightweight Go container (~25 MB image, ~20 MB RAM) using [`whatsmeow`](https://github.com/tulir/whatsmeow) as a read-only linked device. No write/send methods (`SendMessage`, `MarkRead`, presence updates) are compiled in.
 
+## On demand, one per person (silo's server)
+
+Silo's server doesn't keep this running. [workspace.py](workspace.py) starts it per person
+(`silo-wa-<tester_id>`, keys in `<state>/wa/<tester_id>/`) only to link, to fetch before a sync, or to unlink:
+
+| Flag | Use |
+|---|---|
+| (none) with `--max-run 15m --exit-when-linked 45s` | linking from the setup page; exits on its own |
+| `--once [--once-timeout 120s]` | connect, take what WhatsApp queued while it was off, save `snapshot.json`, exit. Exit 3: not linked; 4: unlinked from the phone |
+| `--logout` | unlink this device and exit |
+
+Image: `docker build -t silo-wa-sync:$(cat VERSION) bridges/whatsapp`. See [docs/sandboxes.md](../../docs/sandboxes.md).
+
 ## Smoke test on the DGX
 
 ```bash
