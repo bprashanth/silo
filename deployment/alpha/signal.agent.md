@@ -17,9 +17,9 @@ page is what is built, what is live on the DGX and how to undo it.
 
 ## Live on the DGX
 
-The bot, the API and the setup page run from the worktree `../silo-signal-desktop` (branch `signal-desktop`). Keep it
-on that branch and clean. When the branch merges, point the three units' `WorkingDirectory` at the main checkout and
-remove the worktree. The Note to Self bot (`silo-signal`) runs from the main checkout, unchanged.
+The bot, the API and the setup page run from the worktree `../silo-signal-desktop` (branch `signal-desktop`, merged
+into `main` on 2026-11-30 as PR #7). Keep it on that branch and clean. `../silo` is a development checkout, so don't
+point the units at it; to move off the old branch, switch this worktree to `main` and restart the three units. The Note to Self bot (`silo-signal`) runs from the main checkout, unchanged.
 
 | What | Where | Undo |
 |---|---|---|
@@ -46,4 +46,3 @@ remove the worktree. The Note to Self bot (`silo-signal`) runs from the main che
 - A two-person pass over real Signal with two disposable accounts.
 - Scheduled syncs ([todos/signal-gateway.md](../../todos/signal-gateway.md)): WhatsApp drops a device that isn't
   synced for about two weeks.
-- Push `bprashanth/silo-wa-sync:0.2.0` to Docker Hub (built on the DGX, not pushed).

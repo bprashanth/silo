@@ -39,22 +39,22 @@ Ignore `archive/` and `examples/`: they are the old Telegram version of Silo.
 - Commit as you go; then `bash -ic 'declaude origin/main'` (it rewrites hashes; quote hashes only after it). Don't
   push: the owner reviews and pushes.
 
-## State (2026-11-30)
+## State (2026-11-30, after the merge)
 
-- **Branches.** `main` has the core, WhatsApp search, team setup and the Q4 swap. Branch `signal-desktop` (worktree
-  `../silo-signal-desktop`, not pushed) adds the server: it is **production** for the Signal bot, the API and the setup
-  page on the DGX, so keep that worktree on its branch and clean. io's `signal_tui_cli` pins it in `desktop/core.lock`,
-  so silo is pushed first, merged with a merge commit (a squash would drop the pinned commit).
-- **Core 0.6.4, contract 1.** `idli version` for clients. Model-written SQL can't read files (DuckDB file access is
-  off on every store connection). `idli sync whatsapp` reads the reader's snapshot (`IDLI_WHATSAPP_SNAPSHOT`, set by
-  `.env`).
+- **Branches.** `main` (`1351f2c`) has everything: the core, WhatsApp search, team setup, the Q4 swap, and the
+  server (PR #7, merged with a merge commit). New work goes on `acumen_v0`, cut from that `main`.
+- **Production runs from the worktree `../silo-signal-desktop`** (branch `signal-desktop`, now merged, identical to
+  what `main` had at the merge). The bot, the API and the setup page run from it. Leave it alone; don't point the
+  services at `../silo`, which is a development checkout. Moving them to a clean `main` worktree is open.
+- **Core 0.6.4, contract 1.** `idli version` for clients; io's `desktop/core.lock` pins `08ac13b`. Model-written
+  SQL can't read files (DuckDB file access is off on every store connection). `idli sync whatsapp` reads the
+  reader's snapshot (`IDLI_WHATSAPP_SNAPSHOT`, set by `.env`).
 - **The server** ([docs/server.md](../docs/server.md)): Signal is the identity, a Cloudflare email list the gate.
   Every question, sync and paired-computer call runs in a container per call that mounts only that person's folder,
   judged by the local 9B. Setup page with real Google sign-in and Drive folders; WhatsApp per person, on demand,
   groups only. `/help`, `/sync`, `/pair`. Only the owner has used it over real Signal.
-- **WhatsApp:** one reader, `bprashanth/silo-wa-sync:<VERSION>` (`bridges/whatsapp`), always on for laptops
-  (`start.sh`), on demand on the server. 0.2.0 (adds `--once`, `--logout`, the linking window) is built on the DGX
-  but not yet on Docker Hub.
+- **WhatsApp:** one reader, `bprashanth/silo-wa-sync:0.2.0` (also `latest`, amd64 and arm64, on Docker Hub),
+  always on for laptops (`start.sh`), on demand on the server.
 - **Models on the DGX:** `idli-9b` Q4_K_M (8291), `idli-embed` (8293), `idli-rerank` (8294), reached from laptops
   through `silo.idli.cc`. Muse and the BF16 9B are stopped. The 4B models were ruled out
   ([run](../benchmarks/runs/2026-11-26-jetson-quant-shootout/README.md)).
@@ -63,8 +63,10 @@ Ignore `archive/` and `examples/`: they are the old Telegram version of Silo.
 
 ## Next
 
-1. **Push** `bprashanth/silo-wa-sync:0.2.0` (and `latest`) to Docker Hub, then silo `signal-desktop`, then io.
-2. **A second person over real Signal,** with two disposable accounts ([owner review](../todos/owner-review.md)).
-3. **Scheduled syncs** ([todos/signal-gateway.md](../todos/signal-gateway.md)).
-4. **Multi-message WhatsApp synthesis and Drive ↔ WhatsApp quality** on the Q4 9B.
-5. **Team feedback** into general fixes or `proposals/workflows/`.
+The owner sets the next direction (acumen) at the start of the next session. Open items carried over:
+
+1. **A second person over real Signal,** with two disposable accounts ([owner review](../todos/owner-review.md)).
+2. **Scheduled syncs** ([todos/signal-gateway.md](../todos/signal-gateway.md)); WhatsApp drops a device after about
+   two weeks without one.
+3. **Multi-message WhatsApp synthesis and Drive and WhatsApp quality** on the Q4 9B.
+4. **Team feedback** into general fixes or `proposals/workflows/`.
