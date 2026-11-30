@@ -57,6 +57,17 @@ Everything else is text for a person.
 Because the desktop app uses the same `~/idli-insights`, a laptop that already runs the app needs no second set of
 credentials.
 
+## Three ways to run idli, and which one uses a lock
+
+| Installed with | Where `idli` runs | Where the data is | What goes to the server | Lock |
+|---|---|---|---|---|
+| Team CLI: clone silo, `./setup.sh` | that silo checkout, on the laptop | `.silo/sandbox` on the laptop | model calls only (the 9B, embeddings, reranker), through `silo.idli.cc` | none: it runs whatever commit was cloned |
+| Desktop app, local: `install-idli.py` | the silo commit in `desktop/core.lock`, cloned to `~/idli-insights/core/<commit>` | `~/idli-insights` on the laptop | model calls only, as above | commit and contract |
+| Desktop app, paired: `install-idli.py --pair <url>` | the server, in the person's own container (`POST /v1/idli`) | the person's folder on the server ([server.md](server.md)) | everything | contract only |
+
+So the lock matters only for a desktop app running core locally. That is why the silo commit a lock names must be
+pushed before the client's: a local desktop install clones it from GitHub.
+
 ## How a client imports core: a pinned checkout
 
 This is the simplest option that works. There's no package to publish and no server API to version.
