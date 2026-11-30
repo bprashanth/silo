@@ -85,16 +85,10 @@ The core's owner pushes the silo commit first, so other machines can fetch it.
 
 ## Or: call core on the server (paired through Signal)
 
-This option was added on 2026-11-28. A client can also use core where it already runs.
-1. The person pairs the computer through their Signal DM: the app shows a code, and they send `pair <code>`.
-2. The client sends `idli` arguments to `POST /v1/idli` with its device token.
-3. Each call runs in that person's own container, which mounts only their sandbox.
-4. `GET /v1/version` gives the same `{"core", "contract", "commit"}` to check.
-
-[gateway.md](gateway.md) is the guide for a client (pairing, headers, the io desktop as the reference) and
-[sandboxes.md](sandboxes.md) says what the person's sandbox is and how a client triggers a sync.
-[bridges/api](../bridges/api/README.md) has the details. Nothing is installed on the person's computer, so Windows
-works too. The pinned checkout above stays the way to develop and test a client.
+A client can also use the core where it already runs: the person sends `/pair <code>` from Signal, the client gets a
+device token, and each `POST /v1/idli` runs in that person's own container. `GET /v1/version` returns the same
+`{"core", "contract", "commit"}`. Nothing is installed on the person's computer, so Windows works too. See
+[server.md](server.md). The pinned checkout above stays the way to develop and test a client.
 
 ## What core does not do
 
@@ -106,7 +100,8 @@ to idli-remote, the core masks it first (`privacy.mask_account_text`, see [priva
 - `privacy.py` and `privacy_engine/` are in `core/lib` only to support that one case.
 - `docmask.py` was copied over from io and nothing in the core imports it.
 - Hosted Clef reads the question and record text unmasked when it labels or judges. That is acceptable for test
-  accounts only, and is noted in [privacy.agent.md](privacy.agent.md).
+  accounts only, and is noted in [privacy.agent.md](privacy.agent.md). On the server the judge is always the local
+  9B ([server.md](server.md#the-container)).
 - Masking for Sandbox Claude, PDFs and the privacy review stays in the desktop client.
 
 Whether even the remote mapper's masking should move out of the core is an open question for the owner.
@@ -116,5 +111,5 @@ Whether even the remote mapper's masking should move out of the core is an open 
 | Client | Where | How it imports core |
 |---|---|---|
 | The terminal (TUI) | `core/idli`, `bin/idli` after `./setup.sh` | It is the core. |
-| Signal | `bridges/signal`, `bridges/onboard` | In this repo; it runs `core/idli ask --output humanize`. |
+| Signal | `bridges/signal`, `bridges/onboard` | In this repo; it runs `idli ask --output humanize` in the person's container. |
 | The desktop app (Paseo) | `io/desktop/` | Paired: `desktop/core.py pair <url>`, then the API. Otherwise the pinned checkout (`desktop/core.lock`, `desktop/core.py fetch`). See `io/desktop/README.md`. |

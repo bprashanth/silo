@@ -42,7 +42,7 @@ VERBS = {'list', 'count', 'get', 'help', 'explain', 'describe', 'read', 'summari
          'query', 'view', 'draft', 'ask', 'date', 'version'}
 MAX_ARGS, MAX_ARG = 64, 4000
 TIMEOUT = 600
-MODEL_ENV = ('IDLI_9B_URL', 'IDLI_9B_BF16_URL', 'IDLI_EMBED_URL', 'IDLI_RERANK_URL', 'IDLI_JUDGE', 'IDLI_MAPPER')
+MODEL_ENV = ('IDLI_9B_URL', 'IDLI_9B_BF16_URL', 'IDLI_EMBED_URL', 'IDLI_RERANK_URL', 'IDLI_MAPPER')
 
 
 class Config:
@@ -64,7 +64,8 @@ def check_args(args):
 
 def tester_env(tester, inside):
     """The environment core/idli sees for this tester. `inside` is the sandbox path as the process sees it."""
-    env = {'IDLI_SANDBOX': inside, 'IDLI_CHIPS': '0', 'HOME': inside + '/.home',
+    # IDLI_JUDGE: the local 9B labels rows. Hosted Clef would see real people's records (docs/privacy.agent.md).
+    env = {'IDLI_SANDBOX': inside, 'IDLI_CHIPS': '0', 'IDLI_JUDGE': 'nine_compressed', 'HOME': inside + '/.home',
            'IDLI_GOOGLE_CONFIG': inside + '/.google', 'PYTHONDONTWRITEBYTECODE': '1'}
     if tester.get('google_email'):
         env['IDLI_GOOGLE_ACCOUNT'] = tester['google_email']

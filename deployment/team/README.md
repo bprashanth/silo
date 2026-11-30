@@ -44,7 +44,7 @@ idli sync drive --in "Strategy Classics" --in "Leads & Partnerships" -v
 
 **Optional — WhatsApp on your laptop (read-only, last 14 days, requires Docker):**
 
-If Docker is running, `./setup.sh` automatically starts the read-only `bprashanth/silo-wa-sync:latest` container in `.silo/wa/` and prints the browser QR / 8-digit code URL. Re-run `./setup.sh` anytime after a reboot to bring it back up (pass `--no-whatsapp` to skip, or `--whatsapp` to fail fast if Docker is missing):
+If Docker is running, `./setup.sh` automatically starts the read-only `bprashanth/silo-wa-sync:<VERSION>` (from `bridges/whatsapp/VERSION`) container in `.silo/wa/` and prints the browser QR / 8-digit code URL. Re-run `./setup.sh` anytime after a reboot to bring it back up (pass `--no-whatsapp` to skip, or `--whatsapp` to fail fast if Docker is missing):
 
 ```bash
 # After pairing in the browser URL printed by ./setup.sh:

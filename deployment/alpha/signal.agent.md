@@ -1,23 +1,49 @@
-# Signal alpha — implementation status (2026-11-24)
+# Signal alpha: implementation status (2026-11-30)
 
-Implementation companion to [signal.md](signal.md) (`AGENTS.md` sibling convention).
+Implementation companion to [signal.md](signal.md). How it works is in [docs/server.md](../../docs/server.md); this
+page is what is built, what is live on the DGX and how to undo it.
 
-## What is implemented
+## Built
 
-| Area in [signal.md](signal.md) | Implementation | Status |
+| Area in [signal.md](signal.md) | Where | Checked |
 |---|---|---|
-| **Invite and route** | `bridges/onboard/store.py` (`create_invite`, `redeem_invite`, `create_setup_session`) + `bridges/signal/bridge.py` (`handle_multi_turn`, `serve_multi`, activated via `IDLI_ONBOARD_STATE`). Single-use transactional invites bound to verified `sourceUuid`; uninvited strangers ignored when `IDLI_ONBOARD_INVITE_ONLY=1`. | Implemented & tested (`bridges/onboard/test_onboard.py`, `bridges/signal/test_bridge.py`). |
-| **Private per-tester state** | Each tester receives a dedicated `0700` directory under `<state>/testers/<tester_id>/` holding `store.duckdb`, `google_oauth_token.json` (`0600`), `profile.json` (`0600`), session, and logs. `bridge.ask()` passes explicit `IDLI_SANDBOX` and `IDLI_GOOGLE_ACCOUNT` to each CLI child and defaults `IDLI_CHIPS=0`. | Implemented & canary-isolation tested across two simultaneous testers. |
-| **Connect Google & WhatsApp (read-only)** | `bridges/onboard/server.py` implements Google Web OAuth with PKCE (`S256`) + expiring `state` (`/setup/<token>/google/start` & `/oauth/google/callback`) plus read-only WhatsApp pairing via `bridges/whatsapp` (`silo-wa-sync`, QR and 8-digit phone code). Includes `--demo` local preview mode when no public HTTPS callback is configured. | Implemented & Playwright-verified (desktop + 390px mobile). |
-| **Scoped sync (`--in`)** | Onboarding Step 2 lets testers check only the Drive folders and WhatsApp groups/chats they are comfortable sharing (e.g., 2–5 items) and executes `core/idli sync ... --in ...` into their private sandbox. | Implemented & verified end-to-end on real DuckDB stores. |
-| **Role & intended use (`profile.json`)** | Onboarding Step 3 provides role pills + 3 clickable examples (Insights, Partnerships, Marketing) + freeform textarea. Deterministically extracts Drive links and matching folder/group names to suggest scopes and writes `<sandbox>/profile.json` (`0600`). Kept strictly outside the 9B mapper prompt so it informs workflow triage without hurting core CLI accuracy. | Implemented & Playwright-verified. |
-| **Signal DM confirmation & disconnect** | Step 4 displays a 6-digit `confirm <code>` command bound to the original `signal_aci` (forwarded URLs cannot activate another tester's workspace). Active testers can send `status`, `setup`, or `disconnect` (deletes sandbox data) in Signal DM. | Implemented & tested. |
-| **Pair a computer (desktop app)** (2026-11-28, branch `signal-desktop`) | The app shows a 6-digit code (`POST /v1/pair/start`, [bridges/api](../../bridges/api/README.md)). The person sends `pair <code>` from their Signal DM. Only an active tester can pair, and 5 wrong codes in 10 minutes block that Signal account for 10 minutes. The app claims a device token once, with a poll secret only it holds, and the store keeps only the token's hash. `unpair` revokes every paired computer, `disconnect` revokes them as well, and `status` counts them. `POST /v1/idli` runs that tester's `idli` in its own container (sandbox mounted alone; `sync` refused). | Implemented & tested (`bridges/api/test_api.py`, including a real-container canary test). End to end on the DGX against the io desktop app, with the Signal message going through `handle_multi_turn`. Live on the DGX since 2026-11-28 evening: the paired-DM bot runs multi-tester mode, `silo-api` serves 18771, and `silo.idli.cc` routes these paths through io's router ([handoff](../../handoff/signal-desktop.md#live-on-the-dgx)). |
-| **Mixed Google + WhatsApp over Signal** | Verified `bridges/signal/bridge.py:ask()` against a mixed Google (`silo-smoke`) + `--in`-scoped WhatsApp sandbox (`Jam Buns`, `Acumen`) with zero cross-source routing leaks and clean `--output humanize` receipts. | Verified live on DGX. |
+| **Invite and route** | `bridges/onboard/store.py`, `bridges/signal/bridge.py` `handle_multi_turn` (with `IDLI_ONBOARD_STATE`). The gate is a Cloudflare email allow-list on `/setup` and `/oauth`, so the bot runs `IDLI_ONBOARD_INVITE_ONLY=0`; invite codes still work if that gate goes | `bridges/onboard/test_onboard.py`, `bridges/signal/test_bridge.py` |
+| **Private per-tester state** | `<state>/testers/<tester_id>/` (0700), and every question, sync and paired-computer call in a container that mounts only that folder | `bridges/api/test_api.py` `ContainerWall` (real image) |
+| **Connect Google and WhatsApp** | `bridges/onboard/server.py`: Google Web OAuth with PKCE, the person's real Drive folders, WhatsApp linking per person, groups only | Owner's browser and a test account, 2026-11-29 |
+| **Scoped sync** | `bridges/api/sync.py`, one plan started from the setup page, `/sync` or `POST /v1/sync` | Test account: 195 emails, 7 events, 1 file in 107 s |
+| **Role and intended use** | `profile.json` (0600), kept out of the 9B's prompt | Playwright |
+| **Confirm and disconnect** | `/confirm <code>` from the same Signal account; `/disconnect` deletes the folder, unlinks WhatsApp and revokes computers | tests |
+| **Pair a computer** | `/pair <code>`, `bridges/api` | Owner's phone paired the DGX's desktop app, 2026-11-28 |
 
-## Still needed before public `silo.idli.cc` launch
+## Live on the DGX
 
-- Register the production Google Web OAuth client and HTTPS reverse proxy callback (`https://silo.idli.cc/oauth/google/callback`) while keeping model endpoints loopback-only.
-- WhatsApp linking from the setup page (Google sign-in, the real Drive folder list and sync are live since 2026-11-29: [docs/gateway.md](../../docs/gateway.md), [docs/sandboxes.md](../../docs/sandboxes.md)).
-- Per-tester container isolation for `silo-wa-sync` + worker execution (the API's `idli` calls now run in a per-tester container, `bridges/api`; Signal turns still run on the host) (current local prototype isolates per-tester `0700` directories on host; production multi-user should run one unprivileged worker container per tester as described in [signal.md](signal.md)).
-- Two-account live phone acceptance pass with two disposable Google + WhatsApp accounts over real Signal DMs.
+The bot, the API and the setup page run from the worktree `../silo-signal-desktop` (branch `signal-desktop`). Keep it
+on that branch and clean. When the branch merges, point the three units' `WorkingDirectory` at the main checkout and
+remove the worktree. The Note to Self bot (`silo-signal`) runs from the main checkout, unchanged.
+
+| What | Where | Undo |
+|---|---|---|
+| State | `~/.local/share/silo-onboard` (0700): `onboard.sqlite3`, `testers/`, `wa/` | stop the services, then `rm -r` it |
+| The bot, multi-tester | drop-in `~/.config/systemd/user/silo-signal-bot.service.d/multi-tester.conf`: `IDLI_ONBOARD_STATE`, `IDLI_ONBOARD_INVITE_ONLY=0`, `IDLI_ONBOARD_PUBLIC_BASE=https://silo.idli.cc`, `IDLI_GOOGLE_CLIENT_FILE` | delete the drop-in, `systemctl --user daemon-reload`, restart: single-peer mode on the main checkout |
+| The API | `silo-api.service`: `bridges.api.server` on 127.0.0.1:18771, image `silo-core:<core/VERSION>` | `systemctl --user disable --now silo-api` |
+| The setup page | `silo-onboard.service`: `bridges.onboard.server` on 127.0.0.1:18770. The Google Web client's ID and secret come from `~/.local/share/silo-onboard/google-web.env` (0600); `IDLI_GOOGLE_CLIENT_FILE` names the JSON | `systemctl --user disable --now silo-onboard` |
+| The public route | io's router (`muse_prefix_proxy.py`, port 8185, behind the tunnel) sends `/v1/pair/*`, `/v1/idli`, `/v1/sync`, `/v1/version` to 18771 and `/setup/*`, `/oauth/google/callback` to 18770. Access: service token on `/v1/*`, email list on `/setup` and `/oauth` | revert the io commit, restart `muse-prefix-proxy` |
+| The owner as first tester | made with `python3 -m bridges.onboard.admin activate` from a copy of the old single-peer store; their WhatsApp link moved in from `silo-wa-smoke` (stopped, not removed) | `/disconnect`; `docker start silo-wa-smoke` to roll WhatsApp back |
+
+**When changing it:**
+1. Core changes reach the server only through the image: `docker build -f bridges/api/Dockerfile -t
+   silo-core:$(cat core/VERSION) .`, then restart `silo-api` and `silo-signal-bot`.
+2. The Google Web client's secret stays outside every tester folder; it's mounted into a container only during that
+   person's sync.
+3. A Google sign-in leaves a refresh token in `<sandbox>/.google/google-tokens/<email>.json`; a later sign-in that
+   gets no new refresh token keeps the old one.
+4. Logs: `journalctl --user -u silo-signal-bot -u silo-api -u silo-onboard` (method, path and status only).
+5. Leftover test entry `t_59f47178a553` ("browser test") holds the test account's data from 2026-11-29. Delete it
+   with `disconnect_tester(..., delete_data=True)` when done.
+
+## Still needed before outside testers
+
+- A two-person pass over real Signal with two disposable accounts.
+- Scheduled syncs ([todos/signal-gateway.md](../../todos/signal-gateway.md)): WhatsApp drops a device that isn't
+  synced for about two weeks.
+- Push `bprashanth/silo-wa-sync:0.2.0` to Docker Hub (built on the DGX, not pushed).

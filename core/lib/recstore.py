@@ -161,6 +161,17 @@ def connect(sandbox, read_only=False):
           sum(CASE WHEN is_unread THEN 1 ELSE 0 END) AS unread, bool_and(is_bulk) AS is_bulk,
           bool_and(is_calendar_notice) AS is_calendar_notice FROM mail GROUP BY thread_id""")
         con.execute('CREATE OR REPLACE VIEW calendar AS SELECT * FROM events')  # the resource name works in SQL too
+    # A model writes some of the SQL run here (`query`, `view`, `--where`). Stop it reading any file but this store
+    # (read_text('/etc/...'), ATTACH, COPY): load the search extension first, since loading needs file access, then
+    # turn file access off for the rest of this connection. It can't be turned back on.
+    try:
+        con.execute('LOAD fts')
+    except duckdb.Error:
+        try:
+            con.execute('INSTALL fts; LOAD fts')
+        except duckdb.Error:
+            pass
+    con.execute('SET enable_external_access = false')
     return con
 
 

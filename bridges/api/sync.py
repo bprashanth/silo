@@ -1,10 +1,10 @@
 """Sync a tester's Google and WhatsApp data into their sandbox, with the scope they chose on the setup page.
 
 One function, three callers: the setup page (after "Sync selected items"), `sync` on Signal, and a paired computer's
-`POST /v1/sync` (docs/sandboxes.md). Each step is `core/idli sync ...` in that tester's own container
+`POST /v1/sync` (docs/server.md). Each step is `core/idli sync ...` in that tester's own container
 (bridges/api/server.py run_idli), so syncing and asking take the same path.
 
-Where things live, per tester (docs/sandboxes.md):
+Where things live, per tester (docs/server.md):
   <sandbox>/.google/google-tokens/<email>.json   the refresh token, in core's format (lib/google_api.py), 0600
   <sandbox>/.sync-status.json                     {"state": never|running|done|failed|interrupted, ...}
 WhatsApp: before its step, bridges/whatsapp/workspace.fetch starts the person's WhatsApp container just long enough to

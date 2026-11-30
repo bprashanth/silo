@@ -1,6 +1,6 @@
-"""One read-only WhatsApp linked device per person, started only when needed (docs/sandboxes.md).
+"""One read-only WhatsApp linked device per person, started only when needed (docs/server.md).
 
-The container (main.go, image silo-wa-sync:<VERSION>) runs in three short-lived ways:
+The container (main.go, image bprashanth/silo-wa-sync:<VERSION>, the same one setup.sh pulls) runs in three short-lived ways:
   link    while the person links on the setup page; exits once history has arrived (or after 15 minutes)
   fetch   `--once` before a sync: connect, take what WhatsApp queued while it was off, save snapshot.json, exit
   forget  `--logout` on /disconnect: unlink the device, then its folder is deleted
@@ -23,7 +23,7 @@ import urllib.request
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
-IMAGE = 'silo-wa-sync:' + (HERE / 'VERSION').read_text().strip()
+IMAGE = os.environ.get('IDLI_WA_IMAGE') or 'bprashanth/silo-wa-sync:' + (HERE / 'VERSION').read_text().strip()
 DAYS = 14
 LINK_MAX = '15m'
 LINK_QUIET = '45s'

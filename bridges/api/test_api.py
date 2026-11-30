@@ -325,6 +325,8 @@ class ContainerWall(unittest.TestCase):
     tester B read tester A's sandbox. In B's container, A's folder doesn't exist."""
 
     def test_query_cannot_read_another_testers_sandbox(self):
+        """Two walls: the core turns DuckDB's file access off (lib/recstore.connect), and B's container doesn't
+        have A's folder at all."""
         tmp = Path(tempfile.mkdtemp())
         try:
             store = OnboardStore(tmp / 'state')
@@ -332,19 +334,33 @@ class ContainerWall(unittest.TestCase):
             b = active_tester(store, 'aci-b', 'b@example.org')
             secret = Path(a['sandbox_dir']) / 'canary.txt'
             secret.write_text('CANARY-A-7731')
-            cfg = Config(store, runner='docker')
-            from bridges.api.server import run_idli
-            own = run_idli(cfg, a, ['query', "SELECT content FROM read_text('/sandbox/canary.txt')"])
-            self.assertIn('CANARY-A-7731', own['stdout'], own['stderr'])
-            other = run_idli(cfg, b, ['query', f"SELECT content FROM read_text('{secret}')"])
-            self.assertNotIn('CANARY-A-7731', other['stdout'] + other['stderr'])
-            # the same query outside a container does read it: why --runner local is for tests only
-            loc = run_idli(Config(store, runner='local'), b, ['query', f"SELECT content FROM read_text('{secret}')"])
-            self.assertIn('CANARY-A-7731', loc['stdout'], loc['stderr'])
+            sql = f"SELECT content FROM read_text('{secret}')"
+            for cfg in (Config(store, runner='docker'), Config(store, runner='local')):
+                got = run_idli(cfg, b, ['query', sql])
+                self.assertNotIn('CANARY-A-7731', got['stdout'] + got['stderr'], cfg.runner)
+            got = run_idli(Config(store, runner='docker'), a, ['query', "SELECT content FROM read_text('/sandbox/canary.txt')"])
+            self.assertNotIn('CANARY-A-7731', got['stdout'], 'the core blocks reading even its own folder')
         finally:
             subprocess.run(['chmod', '-R', 'u+rwX', str(tmp)])
             shutil.rmtree(tmp, ignore_errors=True)
 
+    def test_signal_questions_run_in_the_testers_container(self):
+        tmp = Path(tempfile.mkdtemp())
+        try:
+            store = OnboardStore(tmp / 'state')
+            a = active_tester(store, 'aci-a', 'a@example.org')
+            calls = []
+            with mock.patch('bridges.api.server.run_idli',
+                            side_effect=lambda cfg, t, args, **k: calls.append((cfg.runner, t['tester_id'], args))
+                            or {'exit': 0, 'stdout': 'An answer.', 'stderr': ''}):
+                self.assertEqual(handle_multi_turn(store, 'aci-a', 'what is new?', BASE), 'An answer.')
+            self.assertEqual(calls, [('docker', a['tester_id'], ['ask', '--output', 'humanize', '--', 'what is new?'])])
+            from bridges.api.server import tester_env
+            with mock.patch.dict(os.environ, {'IDLI_JUDGE': 'clef'}):  # hosted Clef never judges a tester's records
+                self.assertEqual(tester_env(a, '/sandbox')['IDLI_JUDGE'], 'nine_compressed')
+        finally:
+            subprocess.run(['chmod', '-R', 'u+rwX', str(tmp)])
+            shutil.rmtree(tmp, ignore_errors=True)
 
     def test_whatsapp_sync_sees_the_snapshot_never_the_keys(self):
         """A real container: the picked chat is ingested from the read-only snapshot; the other chat isn't; and the
@@ -353,7 +369,7 @@ class ContainerWall(unittest.TestCase):
         try:
             t = Api.wa_tester(type('T', (), {'store': OnboardStore(tmp / 'state')})(), 'aci-w')
             cfg = Config(OnboardStore(tmp / 'state'), runner='docker')
-            from bridges.api.server import run_idli as run
+            run = run_idli
             st = sync.run(cfg, t, run, fetch_wa=lambda x: '')
             self.assertEqual(st['state'], 'done', st)
             got = run(cfg, t, ['query', 'SELECT string_agg(body, \' \') FROM messages'])

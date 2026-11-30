@@ -137,7 +137,7 @@ def _ago(secs):
 
 def _stale_hint(tester, now=None):
     """One line to put under an answer when the person's Google data is old, or ''. Shown at most every HINT_EVERY,
-    so people learn /sync when it matters instead of from a command list (docs/sandboxes.md)."""
+    so people learn /sync when it matters instead of from a command list (docs/server.md)."""
     import datetime as dt
     from bridges.api import sync as gsync
     now = time.time() if now is None else now
@@ -189,7 +189,22 @@ HELP = (
 COMMANDS = {"help", "status", "sync", "setup", "reconnect", "pair", "unpair", "disconnect", "confirm", "invite"}
 
 
-def handle_multi_turn(store, sender_aci, body, public_base, attachment=False, invite_only=False, ask_fn=ask,
+def ask_in_container(store, tester, text):
+    """A tester's question runs in their own container, like a paired computer's (bridges/api run_idli): the 9B
+    writes some of the SQL, and on the host that SQL could read any file this service can."""
+    from bridges.api.server import Config as ApiConfig, run_idli
+    try:
+        r = run_idli(ApiConfig(store), tester, ["ask", "--output", "humanize", "--", text])
+    except subprocess.TimeoutExpired:
+        return "Idli timed out. Try a narrower question."
+    except (OSError, RuntimeError):
+        return "Idli could not run just now. Try again in a minute."
+    if r["exit"] or not r["stdout"].strip():
+        return "Idli could not complete this turn. Try asking another way."
+    return r["stdout"].strip()
+
+
+def handle_multi_turn(store, sender_aci, body, public_base, attachment=False, invite_only=False, ask_fn=None,
                       sync_fn=_start_sync):
     """Route one direct Signal message using per-tester onboarding bindings (deployment/alpha/signal.md)."""
     text = (body or "").strip()
@@ -237,7 +252,7 @@ def handle_multi_turn(store, sender_aci, body, public_base, attachment=False, in
         return (
             "You're all set — your private Idli workspace is now active.\n\n"
             + _coverage_summary(activated)
-            + "\n\nTry asking a question about your shared folders or chats Send /help for the commands."
+            + "\n\nTry asking a question about your shared folders or chats. Send /help for the commands."
         )
 
     if low in ("disconnect", "/disconnect"):
@@ -295,8 +310,11 @@ def handle_multi_turn(store, sender_aci, body, public_base, attachment=False, in
     if attachment:
         return "I can look up files already in your Drive and messages in your synced chats. I can’t upload or share this attachment."
 
-    extra = {"IDLI_GOOGLE_ACCOUNT": tester["google_email"]} if tester.get("google_email") else None
-    reply = ask_fn(text, sandbox=tester["sandbox_dir"], extra_env=extra)
+    if ask_fn is None:
+        reply = ask_in_container(store, tester, text)
+    else:  # tests pass a stand-in
+        extra = {"IDLI_GOOGLE_ACCOUNT": tester["google_email"]} if tester.get("google_email") else None
+        reply = ask_fn(text, sandbox=tester["sandbox_dir"], extra_env=extra)
     hint = _stale_hint(tester)
     return f"{reply}\n\n{hint}" if hint else reply
 
