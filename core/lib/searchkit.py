@@ -316,12 +316,7 @@ def embed_message_episodes(con, embed_fn, progress=None):
 
 def default_whatsapp_snapshot():
     env = os.environ.get('IDLI_WHATSAPP_SNAPSHOT')
-    if env:
-        return Path(env).expanduser()
-    cand = Path.home() / '.local/share/silo-owner-pilot/whatsmeow-smoke/snapshot.json'
-    if cand.is_file():
-        return cand
-    return None
+    return Path(env).expanduser() if env else None  # .env sets it to the reader's .silo/wa/snapshot.json
 
 
 def _chat_matches_selector(chat_name, selector):

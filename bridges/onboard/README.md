@@ -8,6 +8,8 @@ Mobile- and desktop-friendly onboarding flow implementing [Signal alpha](../../d
 4. **Role & intended use** — Optional form with clickable examples (Insights, Partnerships, Marketing). Deterministically detects Drive links and mentioned folder/group names to suggest scopes, and saves the tester's intent privately in `<sandbox>/profile.json` (`0600`) — strictly outside the 9B mapper prompt so it helps triage future workflows without hurting core CLI accuracy.
 5. **Confirm in Signal** — Displays a 6-digit `confirm <code>` command that must be sent from the original Signal DM before the workspace activates (a forwarded URL alone can never activate a mailbox or chat store).
 
+6. **Pair a computer (optional).** In the desktop app the person runs pairing and sees a code, then sends `pair <code>` from the same Signal DM. That computer can then run `idli` on this workspace through [bridges/api](../api/README.md). `unpair` removes all paired computers, and `disconnect` removes them too.
+
 ## Local preview (DGX)
 
 ```bash

@@ -22,6 +22,7 @@ import (
 	"sort"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"syscall"
 	"time"
 
@@ -531,6 +532,13 @@ func main() {
 	listenAddr := flag.String("listen", "0.0.0.0:18766", "HTTP listen address")
 	publicBase := flag.String("public-base", "http://127.0.0.1:18766", "base URL printed to stderr")
 	days := flag.Int("days", 14, "rolling history window in days")
+	// On-demand use (silo's per-person workspaces, docs/sandboxes.md): the container runs only while someone links,
+	// or for one sync, instead of staying online.
+	once := flag.Bool("once", false, "connect, take what WhatsApp queued while offline, save snapshot.json, exit (3: not linked, 4: unlinked by the phone)")
+	onceTimeout := flag.Duration("once-timeout", 120*time.Second, "with --once: give up waiting for the offline queue after this long")
+	logout := flag.Bool("logout", false, "unlink this device from WhatsApp and exit")
+	maxRun := flag.Duration("max-run", 0, "linking mode: exit after this long (0: run until stopped)")
+	exitWhenLinked := flag.Duration("exit-when-linked", 0, "linking mode: exit once linked and no history has arrived for this long")
 	flag.Parse()
 
 	if err := os.MkdirAll(*stateDir, 0o700); err != nil {
@@ -564,7 +572,25 @@ func main() {
 
 	clientLog := waLog.Stdout("WA", "WARN", true)
 	client := whatsmeow.NewClient(deviceStore, clientLog)
-	client.EnableAutoReconnect = true
+	client.EnableAutoReconnect = !*once && !*logout
+	if (*once || *logout) && client.Store.ID == nil {
+		log.Printf("not linked")
+		os.Exit(3)
+	}
+	if *logout {
+		if err := client.Connect(); err != nil {
+			log.Fatalf("connect: %v", err)
+		}
+		if err := client.Logout(ctx); err != nil {
+			log.Printf("logout: %v", err)
+		}
+		client.Disconnect()
+		log.Printf("unlinked")
+		os.Exit(0)
+	}
+	offlineDone := make(chan struct{}, 1)
+	loggedOut := make(chan struct{}, 1)
+	var lastHistory atomic.Int64
 
 	st := &State{
 		client:     client,
@@ -622,6 +648,7 @@ func main() {
 			if data == nil {
 				return
 			}
+			lastHistory.Store(time.Now().Unix())
 			st.mu.Lock()
 			st.status = "syncing_history"
 			st.historyBlobs++
@@ -682,7 +709,17 @@ func main() {
 			st.recordMessage(ctx, v.Info.Chat, "", v.Info.ID, v.Info.Timestamp.Unix(), v.Info.Sender, v.Info.PushName, v.Info.IsFromMe, v.Message)
 			st.mu.Unlock()
 			_ = st.flushSnapshot()
+		case *events.OfflineSyncCompleted:
+			log.Printf("offline queue delivered (%d)", v.Count)
+			select {
+			case offlineDone <- struct{}{}:
+			default:
+			}
 		case *events.LoggedOut:
+			select {
+			case loggedOut <- struct{}{}:
+			default:
+			}
 			st.mu.Lock()
 			st.status = "logged_out"
 			st.pairedJID = ""
@@ -782,6 +819,39 @@ func main() {
 		if err := client.Connect(); err != nil {
 			log.Fatalf("connect existing session: %v", err)
 		}
+	}
+
+	if *once {
+		code := 0
+		select {
+		case <-offlineDone:
+			time.Sleep(3 * time.Second) // let the last queued messages land
+		case <-loggedOut:
+			code = 4
+		case <-time.After(*onceTimeout):
+			log.Printf("offline queue not confirmed within %s; saving what arrived", *onceTimeout)
+		}
+		_ = st.flushSnapshot()
+		client.Disconnect()
+		os.Exit(code)
+	}
+	if *maxRun > 0 || *exitWhenLinked > 0 {
+		started := time.Now()
+		go func() {
+			for range time.Tick(2 * time.Second) {
+				linkedQuiet := false
+				if *exitWhenLinked > 0 && client.Store.ID != nil {
+					last := lastHistory.Load()
+					linkedQuiet = last > 0 && time.Since(time.Unix(last, 0)) > *exitWhenLinked
+				}
+				if linkedQuiet || (*maxRun > 0 && time.Since(started) > *maxRun) {
+					log.Printf("linking window over, saving and exiting")
+					_ = st.flushSnapshot()
+					client.Disconnect()
+					os.Exit(0)
+				}
+			}
+		}()
 	}
 
 	mux := http.NewServeMux()

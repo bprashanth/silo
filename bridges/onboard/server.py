@@ -16,12 +16,15 @@ import os
 import re
 import subprocess
 import sys
+import time
 import urllib.parse
 import urllib.request
 from http import HTTPStatus
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
+from bridges.api import sync as gsync
+from bridges.whatsapp import workspace as wa
 from bridges.onboard.store import OnboardStore, ROLE_EXAMPLES, extract_intent_signals
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -130,21 +133,45 @@ class OnboardConfig:
         self.skip_embed = skip_embed
         self.google_client_id = os.environ.get('IDLI_GOOGLE_CLIENT_ID', '').strip()
         self.google_client_secret = os.environ.get('IDLI_GOOGLE_CLIENT_SECRET', '').strip()
+        self._folder_cache = {}
+
+    @property
+    def wa_shared(self):
+        """One shared snapshot or linking page (local --demo testing). Otherwise each person links their own
+        WhatsApp container (bridges/whatsapp/workspace.py)."""
+        return bool(self.wa_snapshot or self.wa_pair_url)
 
     @property
     def oauth_configured(self):
         return bool(self.google_client_id and self.google_client_secret)
 
-    def available_drive_folders(self):
+    def available_drive_folders(self, tester=None):
+        """The tester's real Drive folders once Google is connected (cached for five minutes). The demo list only
+        in --demo mode."""
+        email = (tester or {}).get('google_email') or ''
+        if tester and email and gsync.token_path(tester['sandbox_dir'], email).is_file():
+            hit = self._folder_cache.get(tester['tester_id'])
+            if hit and hit[0] > time.time() - 300:
+                return hit[1]
+            try:
+                got = gsync.list_drive_folders(tester['sandbox_dir'], email)
+            except Exception as e:  # noqa: BLE001 - shown as "couldn't list", never a token
+                print(f'drive folders for {tester["tester_id"]}: {type(e).__name__}', file=sys.stderr)
+                return []
+            self._folder_cache[tester['tester_id']] = (time.time(), got)
+            return got
         if self.demo_google_sandbox:
             real = list_sandbox_folders(self.demo_google_sandbox)
             if real:
                 return real
-        return list(DEMO_DRIVE_FOLDERS)
+        return list(DEMO_DRIVE_FOLDERS) if self.demo else []
 
-    def available_wa_chats(self):
-        real = list_snapshot_chats(self.wa_snapshot)
-        if real:
+    def available_wa_chats(self, tester=None):
+        if self.wa_shared:
+            real = list_snapshot_chats(self.wa_snapshot)
+        else:
+            real = wa.list_chats(wa.snapshot(tester)) if tester else []
+        if real or not self.demo:
             return real
         return [
             {'name': 'Jam Buns @ T4GC', 'kind': 'group', 'messages': 139, 'active_at': ''},
@@ -154,7 +181,9 @@ class OnboardConfig:
             {'name': 'Family Chat (Private)', 'kind': 'group', 'messages': 210, 'active_at': ''},
         ]
 
-    def wa_live_status(self):
+    def wa_live_status(self, tester=None):
+        if not self.wa_shared:
+            return wa.link_status(tester) if tester else None
         if not self.wa_pair_url:
             return None
         try:
@@ -202,14 +231,10 @@ class OnboardConfig:
                 coverage['wa_synced_messages'] = int(m.group(2))
             coverage['notes'].append(proc.stdout.strip())
         elif tester['wa_connected'] and tester['selected_wa_chats']:
-            # Preview mode without a live snapshot file: record selected scope cleanly
-            chats_map = {c['name']: c['messages'] for c in self.available_wa_chats()}
+            # Per-person WhatsApp: the sync itself runs in gsync.start (in the person's container); here, counts
+            chats_map = {c['name']: c['messages'] for c in self.available_wa_chats(tester)}
             coverage['wa_synced_chats'] = len(tester['selected_wa_chats'])
             coverage['wa_synced_messages'] = sum(chats_map.get(c, 0) for c in tester['selected_wa_chats'])
-            coverage['notes'].append(
-                f"Preview scope saved for {coverage['wa_synced_chats']} WhatsApp chats "
-                f"(~{coverage['wa_synced_messages']} messages)."
-            )
 
         # 2. Drive scope (real sync if OAuth token exists for this tester; otherwise preview/recorded scope)
         if tester['google_email'] and tester['selected_drive_folders']:
@@ -455,6 +480,8 @@ def _render_setup_html(token, cfg):
           </div>
           <div id="wa-details" class="footnote" style="margin-top:10px">Link via QR code or 8-digit phone code (single-phone friendly).</div>
           <div id="wa-pair-panel" class="pair-inline hidden">
+            <div id="wa-qr" class="footnote">Starting...</div>
+            <div class="footnote" style="margin:6px 0">Or link with your phone number:</div>
             <div style="display:flex;gap:6px">
               <input type="text" id="wa-phone" placeholder="919876543210 (country + number)">
               <button type="button" class="btn btn-outline btn-sm" onclick="requestWaCode()">Get code</button>
@@ -477,7 +504,7 @@ def _render_setup_html(token, cfg):
   <!-- STEP 2: Scope Picker (--in) -->
   <section id="step-2" class="card hidden">
     <h2>2. Choose only the folders &amp; groups you are comfortable sharing</h2>
-    <p class="desc">Most testers start small (2–5 folders or groups). Only checked items are synced with <code>--in</code>; everything else stays untouched.</p>
+    <p class="desc">Share all of your Drive, or only some folders. Only what you pick is synced, read-only.</p>
     <div class="grid-2">
       <div class="source-box">
         <div>
@@ -485,6 +512,11 @@ def _render_setup_html(token, cfg):
             <div class="source-title">Google Drive Folders</div>
             <span id="drive-count" class="pill muted">0 selected</span>
           </div>
+          <label class="pick-row" style="margin-top:10px">
+            <input type="checkbox" id="chk-drive-all" onchange="toggleAllDrive(this.checked)">
+            <div class="pick-main"><div class="pick-name">All of my Drive</div>
+              <div class="pick-sub">Every folder and file, read-only</div></div>
+          </label>
           <input type="text" id="filter-drive" placeholder="Filter folders..." style="margin-top:10px" oninput="renderPickers()">
           <div id="drive-list" class="picker-list"></div>
           <div style="display:flex;gap:6px;margin-top:8px">
@@ -497,10 +529,10 @@ def _render_setup_html(token, cfg):
       <div class="source-box">
         <div>
           <div class="source-head">
-            <div class="source-title">WhatsApp Groups &amp; Chats</div>
+            <div class="source-title">WhatsApp Groups</div>
             <span id="wa-count" class="pill muted">0 selected</span>
           </div>
-          <input type="text" id="filter-wa" placeholder="Filter groups or chats..." style="margin-top:10px" oninput="renderPickers()">
+          <input type="text" id="filter-wa" placeholder="Filter groups..." style="margin-top:10px" oninput="renderPickers()">
           <div id="wa-list" class="picker-list"></div>
           <div class="footnote">Tip: Start with 1–3 work groups. Personal/family chats stay unchecked by default.</div>
         </div>
@@ -564,7 +596,7 @@ def _render_setup_html(token, cfg):
 
     <div class="code-box">
       <div style="font-size:0.82rem;opacity:0.8">Send this message in Signal</div>
-      <div id="confirm-code-val" class="code-val">confirm ------</div>
+      <div id="confirm-code-val" class="code-val">/confirm ------</div>
       <button type="button" class="btn btn-outline btn-sm" onclick="copyCode()" style="background:#26302d;color:#fff;border-color:#3b4945">Copy command</button>
     </div>
 
@@ -668,6 +700,14 @@ function renderState() {{
     wBadge.className = 'pill muted';
     wBtn.textContent = STATE.wa_pair_url ? 'Link with phone code / QR' : 'Link WhatsApp (Read-Only)';
     wBtn.className = 'btn btn-primary';
+    const live = STATE.wa_live || {{}};
+    if (live.linking) {{
+      document.getElementById('wa-pair-panel').classList.remove('hidden');
+      document.getElementById('wa-qr').innerHTML = live.qr_png
+        ? '<img src="' + live.qr_png + '" alt="WhatsApp QR code" style="width:220px;display:block;margin:6px auto"><div class="footnote">In WhatsApp: Linked devices, then Link a device.</div>'
+        : (live.paired ? 'Linked. Fetching recent messages...' : 'Starting...');
+      waPoll();
+    }}
   }}
 
   if (t.role) pickRole(t.role);
@@ -676,7 +716,7 @@ function renderState() {{
   }}
 
   if (STATE.confirm_code) {{
-    document.getElementById('confirm-code-val').textContent = 'confirm ' + STATE.confirm_code;
+    document.getElementById('confirm-code-val').textContent = '/confirm ' + STATE.confirm_code;
     renderCoverage(t);
   }}
   if (t.status === 'active') {{
@@ -699,8 +739,12 @@ function renderPickers() {{
   const wf = (document.getElementById('filter-wa').value || '').toLowerCase();
 
   const dList = document.getElementById('drive-list');
+  const allDrive = SELECTED_DRIVE.has('*');
+  document.getElementById('chk-drive-all').checked = allDrive;
+  document.getElementById('filter-drive').disabled = allDrive;
   const allFolders = [...STATE.available_folders];
   for (const name of SELECTED_DRIVE) {{
+    if (name === '*') continue;
     if (!allFolders.some(f => f.name === name)) allFolders.unshift({{name, files: 0, hint: 'Added manually'}});
   }}
   dList.innerHTML = allFolders.filter(f => !df || f.name.toLowerCase().includes(df)).map(f => {{
@@ -713,7 +757,10 @@ function renderPickers() {{
         <div class="pick-sub">${{f.files ? f.files + ' files' : 'Drive folder'}}${{f.hint ? ' · ' + esc(f.hint) : ''}}</div>
       </div>
     </label>`;
-  }}).join('') || '<div style="padding:12px;color:#777;font-size:0.85rem">No matching folders.</div>';
+  }}).join('') || '<div style="padding:12px;color:#777;font-size:0.85rem">' + (STATE.tester.google_email
+      ? (STATE.available_folders.length ? 'No matching folders.' : 'No folders found in this Drive.')
+      : 'Connect Google in step 1 to see your folders.') + '</div>';
+  if (allDrive) dList.innerHTML = '<div style="padding:12px;color:#777;font-size:0.85rem">All of your Drive will be synced.</div>';
 
   const wList = document.getElementById('wa-list');
   wList.innerHTML = STATE.available_chats.filter(c => !wf || c.name.toLowerCase().includes(wf)).map(c => {{
@@ -726,23 +773,26 @@ function renderPickers() {{
         <div class="pick-sub">${{c.kind === 'group' ? 'Group' : 'DM'}} · ${{c.messages}} messages (last 14d)</div>
       </div>
     </label>`;
-  }}).join('') || '<div style="padding:12px;color:#777;font-size:0.85rem">No matching chats.</div>';
+  }}).join('') || '<div style="padding:12px;color:#777;font-size:0.85rem">' + (STATE.available_chats.length
+      ? 'No matching chats.' : 'Linking WhatsApp from this page isn’t available yet.') + '</div>';
 
-  document.getElementById('drive-count').textContent = SELECTED_DRIVE.size + ' selected';
+  document.getElementById('drive-count').textContent = allDrive ? 'All' : SELECTED_DRIVE.size + ' selected';
   document.getElementById('drive-count').className = SELECTED_DRIVE.size ? 'pill' : 'pill muted';
   document.getElementById('wa-count').textContent = SELECTED_WA.size + ' selected';
   document.getElementById('wa-count').className = SELECTED_WA.size ? 'pill' : 'pill muted';
 
   const sum = document.getElementById('scope-summary');
+  const driveText = allDrive ? 'all of Drive' : SELECTED_DRIVE.size + ' Drive folder(s)';
   if (SELECTED_DRIVE.size || SELECTED_WA.size) {{
-    sum.innerHTML = `<strong>Sharing ${{SELECTED_DRIVE.size}} Drive folder(s) + ${{SELECTED_WA.size}} WhatsApp chat(s).</strong> Everything else stays untouched.`;
+    sum.innerHTML = `<strong>Sharing ${{driveText}} and ${{SELECTED_WA.size}} WhatsApp chat(s).</strong> Everything else stays untouched.`;
   }} else {{
-    sum.textContent = 'Nothing selected yet — pick at least one folder or WhatsApp group.';
+    sum.textContent = 'No Drive folders or chats picked. Gmail and Calendar follow the switches in step 1.';
   }}
 }}
 
 function toggleDrive(name, on) {{ on ? SELECTED_DRIVE.add(name) : SELECTED_DRIVE.delete(name); renderPickers(); }}
 function toggleWa(name, on) {{ on ? SELECTED_WA.add(name) : SELECTED_WA.delete(name); renderPickers(); }}
+function toggleAllDrive(on) {{ SELECTED_DRIVE.clear(); if (on) SELECTED_DRIVE.add('*'); renderPickers(); }}
 function clearScope() {{ SELECTED_DRIVE.clear(); SELECTED_WA.clear(); renderPickers(); }}
 
 function addCustomDrive() {{
@@ -777,9 +827,26 @@ async function saveToggles() {{
   }});
 }}
 
+let WA_POLL = null;
+function waPoll() {{
+  if (WA_POLL) return;
+  WA_POLL = setInterval(async () => {{
+    const r = await fetch(BASE + '/state');
+    if (!r.ok) return;
+    const d = await r.json();
+    const live = d.wa_live || {{}};
+    if (live.paired || !live.linking) {{
+      clearInterval(WA_POLL); WA_POLL = null;
+      if (live.paired) {{ await connectWhatsApp(); return; }}
+    }}
+    STATE = d;
+    renderState();
+  }}, 2000);
+}}
+
 async function connectWhatsApp() {{
   document.getElementById('err-1').textContent = '';
-  if (STATE.wa_pair_url && !(STATE.wa_live && STATE.wa_live.paired)) {{
+  if (!STATE.wa_per_person && STATE.wa_pair_url && !(STATE.wa_live && STATE.wa_live.paired)) {{
     document.getElementById('wa-pair-panel').classList.remove('hidden');
     return;
   }}
@@ -850,12 +917,13 @@ async function finishAndSync() {{
   const btn = document.getElementById('btn-sync');
   const err = document.getElementById('err-3');
   err.textContent = '';
-  if (!SELECTED_DRIVE.size && !SELECTED_WA.size) {{
-    err.textContent = 'Pick at least one Drive folder or WhatsApp group in Step 2 first.';
+  const mailOrCal = STATE.tester.google_email && (document.getElementById('chk-gmail').checked || document.getElementById('chk-cal').checked);
+  if (!SELECTED_DRIVE.size && !SELECTED_WA.size && !mailOrCal) {{
+    err.textContent = 'Pick Gmail, Calendar, some Drive folders or a WhatsApp chat first.';
     return;
   }}
   btn.disabled = true;
-  btn.textContent = 'Syncing selected items...';
+  btn.textContent = 'Starting the sync...';
   try {{
     const r = await fetch(BASE + '/sync', {{
       method: 'POST', headers: {{'Content-Type': 'application/json'}},
@@ -874,22 +942,47 @@ async function finishAndSync() {{
     STATE = d;
     renderState();
     goStep(4);
+    pollSync();
   }} finally {{
     btn.disabled = false;
     btn.textContent = 'Sync selected items & finish →';
   }}
 }}
 
+function syncLine(s) {{
+  if (!s || s.state === 'never') return '';
+  const steps = (s.done || []).map(d => esc(d.step) + (d.exit === 0 ? ' ✓' : ' ✗')).join(', ');
+  if (s.state === 'running') return '<strong>Syncing now:</strong> ' + (steps || 'starting') + '. You can close this page.';
+  if (s.state === 'done') return '<strong>Synced</strong> ' + esc(s.finished_at || '') + ': ' + steps + '.';
+  if (s.state === 'interrupted') return '<strong>The last sync stopped part way.</strong> Send <code>sync</code> to Idli on Signal to run it again.';
+  return '<strong>The sync failed:</strong> ' + esc(s.error || '') + ' (' + steps + ')';
+}}
+
+let POLL = null;
+function pollSync() {{
+  if (POLL) return;
+  POLL = setInterval(async () => {{
+    const r = await fetch(BASE + '/state');
+    if (!r.ok) return;
+    STATE = await r.json();
+    renderCoverage(STATE.tester);
+    if (!STATE.sync || STATE.sync.state !== 'running') {{ clearInterval(POLL); POLL = null; }}
+  }}, 5000);
+}}
+
 function renderCoverage(t) {{
   const c = t.coverage || {{}};
   const lines = [];
   if (t.google_email) {{
-    lines.push('<strong>Google:</strong> ' + esc(t.google_email) + ' · ' + (t.selected_drive_folders || []).length + ' folder(s)' + (t.sync_gmail ? ' · Gmail' : '') + (t.sync_calendar ? ' · Calendar' : ''));
+    const sel = t.selected_drive_folders || [];
+    lines.push('<strong>Google:</strong> ' + esc(t.google_email) + ' · ' + (sel.includes('*') ? 'all of Drive' : sel.length + ' folder(s)') + (t.sync_gmail ? ' · Gmail' : '') + (t.sync_calendar ? ' · Calendar' : ''));
   }}
+  const sl = syncLine(STATE && STATE.sync);
+  if (sl) lines.push(sl);
   if (t.wa_connected) {{
     lines.push('<strong>WhatsApp:</strong> ' + (c.wa_synced_chats || (t.selected_wa_chats || []).length) + ' chat(s), ' + (c.wa_synced_messages || 0) + ' messages synced');
   }}
-  if ((t.selected_drive_folders || []).length) {{
+  if ((t.selected_drive_folders || []).length && !(t.selected_drive_folders || []).includes('*')) {{
     lines.push('<strong>Shared Drive folders:</strong> ' + esc(t.selected_drive_folders.join(', ')));
   }}
   if ((t.selected_wa_chats || []).length) {{
@@ -928,6 +1021,7 @@ async function load() {{
   if (STATE.tester.status === 'awaiting_confirm' || STATE.tester.status === 'active') {{
     goStep(4);
   }}
+  if (STATE.sync && STATE.sync.state === 'running') pollSync();
 }}
 load();
 </script>
@@ -969,12 +1063,14 @@ def make_handler(cfg: OnboardConfig):
             return {
                 'demo': cfg.demo or not cfg.oauth_configured,
                 'oauth_configured': cfg.oauth_configured,
-                'wa_pair_url': bool(cfg.wa_pair_url),
-                'wa_live': cfg.wa_live_status(),
+                'wa_pair_url': bool(cfg.wa_pair_url) or not cfg.wa_shared,
+                'wa_per_person': not cfg.wa_shared,
+                'wa_live': cfg.wa_live_status(tester),
                 'tester': tester,
                 'confirm_code': sess.get('confirm_code') or '',
-                'available_folders': cfg.available_drive_folders(),
-                'available_chats': cfg.available_wa_chats(),
+                'available_folders': cfg.available_drive_folders(tester),
+                'sync': gsync.status(tester),
+                'available_chats': cfg.available_wa_chats(tester),
             }
 
         def do_GET(self):
@@ -1064,16 +1160,13 @@ def make_handler(cfg: OnboardConfig):
                     email = uinfo.get('email', '')
             except Exception:
                 pass
-            # Store token strictly inside this tester's private 0700 sandbox
-            sbx = Path(sess['tester']['sandbox_dir'])
-            cred_file = sbx / 'google_oauth_token.json'
-            cred_file.write_text(json.dumps(tok, indent=2))
-            os.chmod(cred_file, 0o600)
-            cfg.store.update_tester(
-                sess['tester_id'],
-                google_email=email or 'google-user@verified',
-                google_scopes=GOOGLE_SCOPES,
-            )
+            if not email:
+                return self._send_html('<h2>Google did not say which account this is. Try again.</h2>',
+                                       HTTPStatus.BAD_GATEWAY)
+            # The token goes where core reads it, inside this tester's private sandbox (bridges/api/sync.py)
+            gsync.save_google_token(sess['tester']['sandbox_dir'], email, tok)
+            cfg._folder_cache.pop(sess['tester_id'], None)
+            cfg.store.update_tester(sess['tester_id'], google_email=email, google_scopes=GOOGLE_SCOPES)
             self.send_response(HTTPStatus.FOUND)
             self.send_header('Location', f"/setup/{sess['token']}")
             self.end_headers()
@@ -1109,6 +1202,29 @@ def make_handler(cfg: OnboardConfig):
                 )
                 return self._send_json({'ok': True})
 
+            if sub == '/whatsapp/connect' and not cfg.wa_shared:
+                # Linked already: mark it. Otherwise start this person's linking container (QR code or phone code).
+                live = wa.link_status(sess['tester'])
+                if live.get('paired'):
+                    lbl = (f"Linked ({live.get('groups', 0)} groups, {live.get('messages', 0)} messages in the last "
+                           f"{live.get('window_days', wa.DAYS)} days)")
+                    cfg.store.update_tester(sess['tester_id'], wa_connected=True, wa_label=lbl)
+                else:
+                    try:
+                        wa.start_link(sess['tester'])
+                    except Exception as e:  # noqa: BLE001
+                        return self._send_json({'error': f'WhatsApp linking could not start ({type(e).__name__}).'},
+                                               HTTPStatus.BAD_GATEWAY)
+                return self._send_json(self._state_payload(cfg.store.get_session(token)))
+
+            if sub == '/whatsapp/pair-phone' and not cfg.wa_shared:
+                body = self._read_json()
+                try:
+                    wa.start_link(sess['tester'])
+                    return self._send_json(wa.pair_phone(sess['tester'], body.get('phone', '')))
+                except Exception as e:  # noqa: BLE001
+                    return self._send_json({'error': f'WhatsApp error: {type(e).__name__}'}, HTTPStatus.BAD_GATEWAY)
+
             if sub == '/whatsapp/connect':
                 live = cfg.wa_live_status()
                 if live and live.get('paired'):
@@ -1140,8 +1256,8 @@ def make_handler(cfg: OnboardConfig):
                 body = self._read_json()
                 sig = extract_intent_signals(
                     body.get('intended_use', ''),
-                    available_folders=cfg.available_drive_folders(),
-                    available_chats=cfg.available_wa_chats(),
+                    available_folders=cfg.available_drive_folders(sess['tester']),
+                    available_chats=cfg.available_wa_chats(sess['tester']),
                 )
                 return self._send_json(sig)
 
@@ -1151,9 +1267,16 @@ def make_handler(cfg: OnboardConfig):
                 chats = [str(x).strip() for x in (body.get('selected_wa_chats') or []) if str(x).strip()]
                 role = str(body.get('role') or '').strip()
                 intended_use = str(body.get('intended_use') or '').strip()
-                if not folders and not chats:
-                    return self._send_json({'error': 'Select at least one Drive folder or WhatsApp chat.'}, HTTPStatus.BAD_REQUEST)
-                sig = extract_intent_signals(intended_use, cfg.available_drive_folders(), cfg.available_wa_chats())
+                if gsync.ALL_DRIVE in folders:
+                    folders = [gsync.ALL_DRIVE]
+                t0 = sess['tester']
+                if not cfg.wa_shared:  # groups only: a name that isn't one of this person's groups is dropped
+                    groups = {c['name'] for c in cfg.available_wa_chats(t0)}
+                    chats = [c for c in chats if c in groups]
+                if not folders and not chats and not (t0['google_email'] and (t0['sync_gmail'] or t0['sync_calendar'])):
+                    return self._send_json({'error': 'Pick Gmail, Calendar, some Drive folders or a WhatsApp chat.'},
+                                           HTTPStatus.BAD_REQUEST)
+                sig = extract_intent_signals(intended_use, cfg.available_drive_folders(t0), cfg.available_wa_chats(t0))
                 tester = cfg.store.update_tester(
                     sess['tester_id'],
                     selected_drive_folders=folders,
@@ -1167,10 +1290,16 @@ def make_handler(cfg: OnboardConfig):
                 except Exception as e:
                     return self._send_json({'error': str(e)}, HTTPStatus.INTERNAL_SERVER_ERROR)
                 cfg.store.update_tester(sess['tester_id'], coverage_json=coverage)
-                cfg.store.issue_confirm_code(token)
+                tester = cfg.store.get_tester(sess['tester_id'])
+                if gsync.plan(tester) and not gsync.problem(tester):  # core's sync, in the tester's container
+                    from bridges.api.server import Config as ApiConfig, run_idli
+                    gsync.start(ApiConfig(cfg.store), tester, run_idli)
+                if sess['tester']['status'] != 'active':
+                    cfg.store.issue_confirm_code(token)
                 return self._send_json(self._state_payload(cfg.store.get_session(token)))
 
             if sub == '/disconnect':
+                wa.forget(sess['tester'])
                 cfg.store.disconnect_tester(sess['tester_id'], delete_data=True)
                 return self._send_json({'ok': True})
 

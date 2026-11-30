@@ -39,7 +39,7 @@ idli sync drive --in "Strategy Classics" --in "Leads" -v   # omit or add --no-em
 
 **Optional — WhatsApp (read-only, last 14 days, requires Docker):**
 
-If Docker is running, `./setup.sh` automatically pulls and starts `bprashanth/silo-wa-sync:latest` in `.silo/wa/` and prints the browser QR / 8-digit code URL (re-run `./setup.sh` anytime to restart it if stopped; pass `--no-whatsapp` to skip). After pairing:
+If Docker is running, `./setup.sh` automatically pulls and starts `bprashanth/silo-wa-sync:<VERSION>` (from `bridges/whatsapp/VERSION`) in `.silo/wa/` and prints the browser QR / 8-digit code URL (re-run `./setup.sh` anytime to restart it if stopped; pass `--no-whatsapp` to skip). After pairing:
 
 ```bash
 idli sync whatsapp --in "Jam Buns" --in "Acumen" -v

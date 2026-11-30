@@ -99,7 +99,7 @@ def _coverage_summary(tester):
     parts = []
     if tester.get("google_email"):
         folders = tester.get("selected_drive_folders") or []
-        g_bits = [f"{len(folders)} Drive folder(s)"]
+        g_bits = ["all of Drive" if "*" in folders else f"{len(folders)} Drive folder(s)"]
         if tester.get("sync_gmail"):
             g_bits.append("Gmail")
         if tester.get("sync_calendar"):
@@ -112,11 +112,111 @@ def _coverage_summary(tester):
     return "\n".join("• " + p for p in parts) if parts else "• No sources synced yet."
 
 
-def handle_multi_turn(store, sender_aci, body, public_base, attachment=False, invite_only=False, ask_fn=ask):
+def _sync_line(st):
+    state = st.get("state")
+    steps = ", ".join(d["step"].replace("sync ", "") for d in st.get("done") or [])
+    if state == "running":
+        return "Syncing now" + (f" ({steps} done)" if steps else "")
+    if state == "done":
+        return f"Last sync finished {st.get('finished_at', '')[:16].replace('T', ' ')} UTC ({steps})"
+    if state == "failed":
+        return f"Last sync failed: {st.get('error', '')}"
+    if state == "interrupted":
+        return "The last sync stopped part way. Send /sync to run it again."
+    return ""
+
+
+STALE_AFTER = 24 * 3600   # data older than this gets a "reply sync" hint under an answer
+HINT_EVERY = 12 * 3600    # at most one hint per person in this window
+
+
+def _ago(secs):
+    h = int(secs // 3600)
+    return f"{h // 24} day{'s' if h // 24 != 1 else ''} ago" if h >= 48 else f"{h} hours ago"
+
+
+def _stale_hint(tester, now=None):
+    """One line to put under an answer when the person's Google data is old, or ''. Shown at most every HINT_EVERY,
+    so people learn /sync when it matters instead of from a command list (docs/server.md)."""
+    import datetime as dt
+    from bridges.api import sync as gsync
+    now = time.time() if now is None else now
+    if gsync.problem(tester):  # nothing a `sync` could fix (no Google, no scope, server not set up)
+        return ""
+    st = gsync.status(tester)
+    if st.get("state") == "running":
+        return ""
+    mark = Path(tester["sandbox_dir"]) / ".sync-hint"
+    try:
+        if now - mark.stat().st_mtime < HINT_EVERY:
+            return ""
+    except OSError:
+        pass
+    if st.get("state") == "done" and st.get("finished_at"):
+        age = now - dt.datetime.fromisoformat(st["finished_at"]).timestamp()
+        if age < STALE_AFTER:
+            return ""
+        line = f"Your data was last updated {_ago(age)}. Reply /sync to update it."
+    elif st.get("state") == "never":
+        line = "Your data hasn't been synced yet. Reply /sync to fetch it."
+    else:  # failed or interrupted
+        line = "Your last sync didn't finish. Reply /sync to try again."
+    try:
+        mark.touch()
+        os.utime(mark, (now, now))
+    except OSError:
+        pass
+    return line
+
+
+def _start_sync(store, tester):
+    from bridges.api import sync as gsync
+    from bridges.api.server import Config as ApiConfig, run_idli
+    return gsync.start(ApiConfig(store), tester, run_idli)
+
+
+HELP = (
+    "Commands:\n"
+    "/status  what's connected, the last sync and your paired computers\n"
+    "/sync  update your Google and WhatsApp data now\n"
+    "/setup  a link to change what you share\n"
+    "/pair 123456  connect a computer (it shows you the number)\n"
+    "/unpair  remove every paired computer\n"
+    "/disconnect  delete your workspace and its data\n"
+    "/help  this list\n\n"
+    "Anything else is a question for Idli."
+)
+COMMANDS = {"help", "status", "sync", "setup", "reconnect", "pair", "unpair", "disconnect", "confirm", "invite"}
+
+
+def ask_in_container(store, tester, text):
+    """A tester's question runs in their own container, like a paired computer's (bridges/api run_idli): the 9B
+    writes some of the SQL, and on the host that SQL could read any file this service can."""
+    from bridges.api.server import Config as ApiConfig, run_idli
+    try:
+        r = run_idli(ApiConfig(store), tester, ["ask", "--output", "humanize", "--", text])
+    except subprocess.TimeoutExpired:
+        return "Idli timed out. Try a narrower question."
+    except (OSError, RuntimeError):
+        return "Idli could not run just now. Try again in a minute."
+    if r["exit"] or not r["stdout"].strip():
+        return "Idli could not complete this turn. Try asking another way."
+    return r["stdout"].strip()
+
+
+def handle_multi_turn(store, sender_aci, body, public_base, attachment=False, invite_only=False, ask_fn=None,
+                      sync_fn=_start_sync):
     """Route one direct Signal message using per-tester onboarding bindings (deployment/alpha/signal.md)."""
     text = (body or "").strip()
     low = text.lower()
     base = public_base.rstrip("/")
+    # Commands start with "/" (Signal has no bot menus, so /help lists them). The bare words still work. A "/word"
+    # that isn't a command is answered here and never sent to `idli ask`.
+    word = low[1:].split(maxsplit=1)[0] if low.startswith("/") and len(low) > 1 else ""
+    if low in ("help", "/help", "?", "/?", "/"):
+        return HELP
+    if word and word not in COMMANDS:
+        return f"I don't know /{word}. Send /help for the list."
 
     m_inv = re.fullmatch(r"(?:/?invite)\s+([A-Za-z0-9_-]+)", text, re.I)
     if m_inv:
@@ -138,10 +238,10 @@ def handle_multi_turn(store, sender_aci, body, public_base, attachment=False, in
         tok, _ = store.create_setup_session(sender_aci)
         return (
             "Hi! I'm Idli — your private, read-only workspace assistant.\n\n"
-            "Open this personal setup link to connect Google and/or WhatsApp, choose only the specific "
-            "folders or groups you want to share, and tell us how you plan to use Idli:\n"
+            "Open this personal setup link to connect Google, choose only what you want to share, "
+            "and tell us how you plan to use Idli:\n"
             f"{base}/setup/{tok}\n\n"
-            "Nothing is synced until you pick your scope and confirm back here."
+            "Nothing is synced until you pick what to share and confirm back here. Send /help for the commands."
         )
 
     m_conf = re.fullmatch(r"(?:/?confirm)\s+([0-9 -]+)", text, re.I)
@@ -152,12 +252,27 @@ def handle_multi_turn(store, sender_aci, body, public_base, attachment=False, in
         return (
             "You're all set — your private Idli workspace is now active.\n\n"
             + _coverage_summary(activated)
-            + "\n\nTry asking a question about your shared folders or chats (or send `status` / `disconnect` anytime)."
+            + "\n\nTry asking a question about your shared folders or chats. Send /help for the commands."
         )
 
     if low in ("disconnect", "/disconnect"):
+        from bridges.whatsapp import workspace as wa
+        wa.forget(tester)  # unlink the WhatsApp device and delete its keys
         store.disconnect_tester(tester["tester_id"], delete_data=True)
         return "Disconnected. Your accounts have been unlinked and your sandbox data was deleted."
+
+    m_pair = re.fullmatch(r"/?pair\s+([0-9 -]+)", text, re.I)
+    if m_pair:  # a computer (the desktop app) showed this code; bind it to this sender's workspace
+        paired, err = store.pair_device_from_signal(sender_aci, m_pair.group(1))
+        if err:
+            return err
+        label = paired.get("device_label") or "your computer"
+        return (f"Paired {label} with your workspace. It can now ask Idli about the same sources as here, "
+                "read-only.\n\nSend /unpair to remove every paired computer.")
+
+    if low in ("unpair", "/unpair"):
+        n = store.revoke_devices(tester["tester_id"])
+        return f"Removed {n} paired computer(s)." if n else "No computers are paired with your workspace."
 
     if low in ("setup", "/setup", "reconnect", "/reconnect"):
         tok, _ = store.create_setup_session(sender_aci)
@@ -167,7 +282,7 @@ def handle_multi_turn(store, sender_aci, body, public_base, attachment=False, in
         if tester["status"] == "awaiting_confirm":
             return (
                 "Your setup is almost complete — reply with the 6-digit confirmation code shown on your setup page "
-                "(e.g. `confirm 482910`), or send `setup` for a fresh link."
+                "(for example /confirm 482910), or send /setup for a fresh link."
             )
         tok, _ = store.create_setup_session(sender_aci)
         return (
@@ -175,14 +290,33 @@ def handle_multi_turn(store, sender_aci, body, public_base, attachment=False, in
             f"{base}/setup/{tok}"
         )
 
+    if low in ("sync", "/sync"):  # the same saved-scope sync as the setup page and POST /v1/sync
+        st = sync_fn(store, tester)
+        if st["state"] == "refused":
+            return st["error"]
+        return ("Syncing now, with what you picked on the setup page. Send /status to see how it went."
+                if st["state"] == "running" else _sync_line(st))
+
     if low in ("status", "/status"):
-        return "Workspace active (read-only):\n" + _coverage_summary(tester) + "\n\nSend `setup` to change scope or `disconnect` to erase."
+        from bridges.api import sync as gsync
+        devs = store.list_devices(tester["tester_id"])
+        names = ", ".join(d["label"] or "unnamed" for d in devs)
+        last = _sync_line(gsync.status(tester))
+        return ("Workspace active (read-only):\n" + _coverage_summary(tester)
+                + (f"\n• {last}" if last else "")
+                + (f"\n• {len(devs)} paired computer(s): {names}" if devs else "")
+                + "\n\nSend /setup to change what you share or /help for the commands.")
 
     if attachment:
         return "I can look up files already in your Drive and messages in your synced chats. I can’t upload or share this attachment."
 
-    extra = {"IDLI_GOOGLE_ACCOUNT": tester["google_email"]} if tester.get("google_email") else None
-    return ask_fn(text, sandbox=tester["sandbox_dir"], extra_env=extra)
+    if ask_fn is None:
+        reply = ask_in_container(store, tester, text)
+    else:  # tests pass a stand-in
+        extra = {"IDLI_GOOGLE_ACCOUNT": tester["google_email"]} if tester.get("google_email") else None
+        reply = ask_fn(text, sandbox=tester["sandbox_dir"], extra_env=extra)
+    hint = _stale_hint(tester)
+    return f"{reply}\n\n{hint}" if hint else reply
 
 
 def serve_multi(account, db, store, public_base, invite_only=False):

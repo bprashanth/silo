@@ -58,3 +58,17 @@ the account selector. A tester's Google account and data must be provisioned
 separately before enabling access. Other senders and groups are ignored.
 
 See [the alpha rollout](../../deployment/alpha/signal.md) for onboarding, separate Google accounts and the mobile test cases.
+
+## Pairing a computer (multi-tester mode)
+
+With `IDLI_ONBOARD_STATE` set, an active tester can also send:
+- `/help`, which lists every command (commands start with `/`; the bare words still work, and an unknown `/word`
+  never reaches the model);
+- `/pair <code>`, with the 6-digit code shown by the desktop app;
+- `/unpair`, which removes every paired computer;
+- `/sync`, which syncs the scope picked on the setup page, in the person's container (the same as the setup page and
+  a paired computer's `POST /v1/sync`; [docs/server.md](../../docs/server.md)).
+
+`status` names the paired computers and says how the last sync went. In this mode every question runs in the
+tester's own container (`ask_in_container`), like a paired computer's. Single-peer mode, `IDLI_SIGNAL_PEER_ACI`,
+has no pairing and runs on the host for its one owner. See [docs/server.md](../../docs/server.md).

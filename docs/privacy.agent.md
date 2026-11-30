@@ -24,7 +24,15 @@ back with the real values (`home.rehydrate`).
 | The question | masked | as asked |
 | Records, file text | never | **yes** |
 
-Hosted Clef is for the test accounts only; real data needs a local Clef or `--judge nine_compressed`.
+Hosted Clef is for the test accounts only; real data needs a local Clef or `--judge nine_compressed`. Silo's server
+(Signal, the setup page, paired computers) always judges with the local 9B, turns chips off, and holds no
+OpenRouter key in the person's container ([server.md](server.md#the-container)).
+
+## Files the model's SQL can reach
+
+Since core 0.6.4 every store connection turns DuckDB's file access off once the search extension is loaded
+(`lib/recstore.connect`). SQL from `idli query`, `view` or `--where` can read the store and nothing else:
+`read_text('/etc/…')`, `ATTACH` and `COPY` fail, and the setting can't be turned back on.
 
 ## Known gaps (io running list)
 

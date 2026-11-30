@@ -8,7 +8,7 @@ STATE_DIR="$ROOT/.silo/wa"
 PORT="${IDLI_WA_PORT:-18766}"
 DAYS="${IDLI_WA_DAYS:-14}"
 NAME="${IDLI_WA_CONTAINER:-silo-wa-local}"
-IMAGE="${IDLI_WA_IMAGE:-bprashanth/silo-wa-sync:latest}"
+IMAGE="${IDLI_WA_IMAGE:-bprashanth/silo-wa-sync:$(cat "$ROOT/bridges/whatsapp/VERSION")}"
 
 if ! command -v docker >/dev/null 2>&1; then
   echo "Error: Docker is required for local WhatsApp syncing, but 'docker' was not found on PATH." >&2
