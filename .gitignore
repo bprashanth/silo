@@ -316,3 +316,10 @@ muse-access.json
 silo-access.json
 silo.json
 io_oauth_client_gcp.json
+
+# Private material that must never be committed
+google-tokens/
+snapshot.json
+*.env
+client_secret*.json
+.codex-attachments/
