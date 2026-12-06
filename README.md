@@ -60,6 +60,19 @@ idli sync drive --in "<Folder Name>" -v
 - **More setup details & maintainer bundles:** [deployment/team/README.md](deployment/team/README.md).
 - **Non-engineer Signal testing:** [narrative/ALPHA_TESTING.md](narrative/ALPHA_TESTING.md) (DM -> onboarding link -> `--in` folder/group picker -> Signal confirmation).
 
+## Dependent Services
+
+All remote inference endpoints sit behind Cloudflare Access (gated by a service token or login; tokens are never committed).
+
+| Service | Where it runs | Auth / Access | What Silo uses it for |
+|---|---|---|---|
+| **Model router** (`https://silo.idli.cc`) | DGX (`muse-prefix-proxy.service` in sibling [`io`](https://github.com/bprashanth/io) repo) | Cloudflare Access service token (`silo.json` via `silo-team-config.tar.gz`) | Routes `/v1/chat/completions` (`idli-9b` → `Qwen3.5-9B-Q4_K_M`), `/v1/embeddings` (`Qwen3-Embedding-0.6B-Q8_0`), and `/v1/rerank` (`bge-reranker-v2-m3-Q8_0`). |
+| **WhatsApp sync sidecar** (`bprashanth/silo-wa-sync:latest`) | Local Docker (auto-started by `./setup.sh`, source in [bridges/whatsapp/](bridges/whatsapp/)) | Localhost only; user pairs via QR / 8-digit code | Read-only WhatsApp chat snapshot for `idli sync whatsapp`. |
+| **Google APIs** (Gmail, Calendar, Drive) | Google Cloud (direct from client sandbox) | Per-user OAuth 2.0 (client JSON via `silo-team-config.tar.gz`, tokens kept local) | Syncing mail, calendar events, Drive files/sheets, and creating Gmail drafts. |
+| **Signal bridge & onboarding** *(optional, alpha)* | DGX (`bridges/signal/`, `bridges/onboard/`) | Paired Signal DM + 6-digit confirmation code | Non-engineer mobile chat interface ([deployment/alpha/signal.md](deployment/alpha/signal.md)). |
+
+*Local-only pieces (no external service required):* DuckDB record store and full-text search (keyword, exact phrase, and Porter-stemmed BM25) run in-process inside `core/idli`. See [narrative/jetson-8gb-model-sizing.md](narrative/jetson-8gb-model-sizing.md) for current GPU footprint and edge hardware sizing.
+
 ## Benchmarks and Regression Testing
 
 Masure retrieval claims on a question bank (see [benchmarks/README.md](benchmarks/README.md) for banks, runner, and grading rubric):
