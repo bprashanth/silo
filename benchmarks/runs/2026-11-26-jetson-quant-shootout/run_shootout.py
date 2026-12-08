@@ -134,6 +134,7 @@ def start_arm_server(arm_key: str, spec: dict):
                 '--chat-template-file', '/m/idli9b-bench/templates/qwen35-midsystem.jinja',
                 '--chat-template-kwargs', '{"enable_thinking":false}',
             ]
+        cmd += spec.get('extra_args', [])  # per-arm server flags (later runs add arms with their own needs)
         proc = subprocess.run(cmd, capture_output=True, text=True)
         if proc.returncode != 0:
             raise RuntimeError(f'Failed to start {arm_key}: {proc.stderr}')

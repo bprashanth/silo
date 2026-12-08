@@ -1407,7 +1407,8 @@ def _nine_upstream(variant):
 
 def _nine(messages, schema, max_tokens=300, timeout=120, variant=None, repeat_penalty=None):
     base, headers, model = _nine_upstream(variant or NINE)
-    body = {'model': model, 'temperature': 0, 'stream': False, 'max_tokens': max_tokens, 'messages': messages,
+    body = {'model': model, 'temperature': float(os.environ.get('IDLI_NINE_TEMPERATURE') or 0), 'stream': False,
+            'max_tokens': max_tokens, 'messages': messages,
             'response_format': {'type': 'json_schema', 'json_schema': {'name': 'answer', 'schema': schema}},
             'chat_template_kwargs': {'enable_thinking': False}}
     if repeat_penalty is not None:
@@ -1420,6 +1421,10 @@ def _nine(messages, schema, max_tokens=300, timeout=120, variant=None, repeat_pe
     if TRACE:
         TRACE(3, f'[9B {variant or NINE} at {base}, {time.time() - t0:.1f} s]\n--- sent:\n' +
               '\n'.join(str(m.get('content'))[:6000] for m in messages) + f'\n--- returned:\n{txt}')
+    if os.environ.get('IDLI_CALL_TRACE'):  # benchmarks only: every model call, verbatim, for distillation sets
+        with open(os.environ['IDLI_CALL_TRACE'], 'a') as f:
+            f.write(json.dumps({'messages': messages, 'schema': schema, 'max_tokens': max_tokens,
+                                'temperature': body['temperature'], 'out': txt}, ensure_ascii=False) + '\n')
     m = re.search(r'\{.*\}', txt, re.S)
     return json.loads(m.group(0) if m else txt)
 
